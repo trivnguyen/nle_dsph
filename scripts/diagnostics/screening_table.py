@@ -1,11 +1,10 @@
 """Tabulate the screening arms: best fixed-val NLL, parameters, time.
 
     python diagnostics/screening_table.py
-Reads the run dirs named in the local log manifests of
+Reads the run dirs named in the local logs
 ~/scratch/local_logs/nle/*screen_<arm>_* and prints one row per arm:
-arm, wandb run id, parameter count, best val/loss (nats per star, the
-deterministic 50k-galaxy validation set), the step of that best, the
-val/loss at 30k steps for an equal-budget comparison, and wall time.
+architecture, wandb run id, parameter count, best val/loss (nats per
+star), its step, and wall time.
 """
 
 import glob
@@ -21,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 LOGS = Path(os.path.expanduser('~/scratch/local_logs/nle'))
 MODELS = Path(os.path.expanduser(
-    '~/scratch/projects/sbi_dsph/trained_models/nle/nle_8p_ZhaoPlumCOM_v4'))
+    '~/scratch/dsph/models/trained_models/nle/nle_8p_ZhaoPlumCOM_v4'))
 ARMS = {
     'A': 'control 4x[128,128] 8 bins ctx64',
     'B': '5x[256,256] 16 bins ctx128',
@@ -33,7 +32,6 @@ ARMS = {
 
 def run_of(arm):
     """Latest local log dir for the arm and the wandb run id it used."""
-    # Reason: the detached launcher leaves a second, empty dir behind.
     dirs = sorted((d for d in glob.glob(str(LOGS / f'*screen_{arm}_*'))
                    if os.path.exists(f'{d}/stdout.log')),
                   key=os.path.getmtime)

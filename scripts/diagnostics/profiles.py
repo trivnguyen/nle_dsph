@@ -1,13 +1,8 @@
 """Jeans-model helpers and plot bands for the NLE diagnostics.
 
-The line-of-sight dispersion and kurtosis of the Jeans model via
+Line-of-sight dispersion and kurtosis from
 dsph_analysis.sph_model.GeneralizedOMJeans (fourth-order Jeans with
-beta' = beta, the GravSphere assumption), plus the 16-84% band helper.
-
-The analytic Zhao density and slope used to live here too; they are
-pure numpy with no external dependency, so they now live in
-`nle_dsph.profiles` and are re-exported below for callers that still
-import them from this module.
+beta' = beta, as in GravSphere), and the 16-84% band helper.
 """
 
 import os
@@ -30,7 +25,7 @@ LABELS_KPC = ['dm_alpha', 'dm_beta', 'dm_gamma', 'log10 r_dm [kpc]',
 
 
 def om_jeans_theta(theta, log_rstar):
-    """8p labels (radii in r_star units) -> the 12-element Jeans vector."""
+    """8p labels (radii in r_star) -> the 12-element Jeans vector."""
     alpha, beta, gamma, log_rdm, log_rho0, beta0, log_ra = theta
     return np.array([
         log_rho0 - LOG_RHO_UNIT, log_rdm + log_rstar, alpha, beta,
@@ -39,10 +34,10 @@ def om_jeans_theta(theta, log_rstar):
 
 
 def moments(args):
-    """(sigma2_los, kappa_los) of the Jeans model at radii R; NaN on failure.
+    """(sigma2_los, kappa_los) of the Jeans model at R, NaN on failure.
 
-    `args` is (theta in label space, log_rstar, R) so the function can go
-    straight into multiprocessing.Pool.map.
+    Args:
+        args: Tuple (theta in label space, log_rstar, R [kpc]).
     """
     theta, log_rstar, R = args
     try:
@@ -57,7 +52,7 @@ def moments(args):
 
 
 def band(ax, x, y, style, label):
-    """16-84% band plus median line in a method's colour and line style."""
+    """16-84% band and median line in a method's color and style."""
     q = np.nanpercentile(y, [16, 50, 84], axis=0)
     ax.fill_between(x, q[0], q[2], facecolor=to_rgba(style['color'], 0.25),
                     edgecolor='none')

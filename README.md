@@ -11,7 +11,7 @@ $$p\big(v_\mathrm{los} \mid \log_{10} R,\ \boldsymbol{\theta},\ \log r_\star,\ \
 
 where $\boldsymbol{\theta}$ are the dark-matter and orbital-anisotropy
 parameters, $R$ is the projected radius, $\log r_\star$ the measured
-half-light radius and $\sigma_v$ the per-star velocity uncertainty. Which
+half-light radius and $\sigma_v$ the velocity uncertainty. Which
 observables the flow models and which it conditions on is a configuration
 choice: modeling the sky positions alongside the velocity gives
 $p(x, y, v_\mathrm{los} \mid \boldsymbol{\theta}, \ldots)$ instead, and where
@@ -19,9 +19,8 @@ proper motions are measured $v_\mathrm{los}$ is replaced by the full velocity
 vector or any subset of it.
 
 Stars are taken to be independent given $\boldsymbol{\theta}$, so the
-log-likelihood of a catalog is the sum over its stars. Because the likelihood
-is per star, one trained flow serves catalogs of any size, and the prior is
-supplied at inference rather than baked in at training time.
+log-likelihood of a catalog is the sum over its stars. One trained flow
+serves catalogs of any size, and the prior is chosen at inference.
 
 ## Installation
 
@@ -32,8 +31,8 @@ from it. Python 3.10 or newer is required, along with
 [zuko](https://zuko.readthedocs.io), numpy, scipy, h5py,
 [ml_collections](https://github.com/google/ml_collections), absl-py and tqdm.
 [pocomc](https://pocomc.readthedocs.io) is needed for posterior sampling and
-[wandb](https://docs.wandb.ai) for logging; set `config.debug = True` to train
-without the latter.
+[wandb](https://docs.wandb.ai) for logging. Set `config.debug = True` to train
+without wandb.
 
 ```bash
 git clone git@github.com:trivnguyen/nle_dsph.git
@@ -43,15 +42,14 @@ python tests/run_tests.py
 
 ## Quick start
 
-A run is described entirely by a config file — an ordinary Python module
-exposing `get_config()`. Train one from the command line:
+A run is described by a config file, a Python module exposing
+`get_config()`. Train from the command line:
 
 ```bash
 python scripts/train_nle.py --config configs/nle_8p_v4.py
 ```
 
-Any field can be overridden with `--config.<field>=<value>`, so a parameter
-sweep needs no per-run file edit.
+Any field can be overridden with `--config.<field>=<value>`.
 
 The same thing from Python, through to a posterior:
 
@@ -69,7 +67,7 @@ model, snapshot = api.load_model(run_dir)
 obs = api.Observation(
     R_proj_kpc=R_proj_kpc,        # (N,) projected radius, kpc
     vlos_kms=vlos_kms,            # (N,) line-of-sight velocity, km/s
-    vlos_err_kms=vlos_err_kms,    # (N,) per-star sigma, km/s
+    vlos_err_kms=vlos_err_kms,    # (N,) velocity error, km/s
     log_rstar_kpc=np.log10(rhalf_kpc),
     name='my_dwarf',
 )
@@ -83,21 +81,18 @@ result = api.sample_posterior(model, obs, pc.Prior(dists), labels=labels)
 api.save_posterior(out_dir, obs, result)
 ```
 
-Training writes a self-contained run directory holding the checkpoints, a
-config snapshot and a copy of the config file. The normalization statistics
-live inside the checkpoint, so a model can never be paired with statistics
-from a different dataset.
+Training writes a run directory holding the checkpoints, a config snapshot
+and a copy of the config file.
 
 ## Documentation
 
 Two notebooks in `notebooks/` are the tutorials:
 `00_nle_frontend.ipynb` trains a model and samples a posterior through the
-API, end to end on a mock catalog; `01_nle_internals.ipynb` does the same work
-with every step written out by hand, and closes with a table mapping each step
-back onto the API call that replaces it.
+API, end to end on a mock catalog. `01_nle_internals.ipynb` does the same work
+with every step written out by hand.
 
-Every config field is documented twice, as comments in
-`notebooks/example_config.py` and as tables in `notebooks/CONFIG.md`.
+Every config field is documented in `notebooks/example_config.py` (as
+comments) and `notebooks/CONFIG.md` (as tables).
 
 ## Attribution
 

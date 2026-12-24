@@ -1,4 +1,4 @@
-"""Example training config for per-star NLE (train_nle.py)."""
+"""Example NLE training config for scripts/train_nle.py."""
 
 from ml_collections import ConfigDict
 
@@ -6,11 +6,11 @@ from ml_collections import ConfigDict
 def get_config():
     config = ConfigDict()
 
-    # seeding
+    # Seeds
     config.seed_data = 42
     config.seed_training = 24
 
-    ### DATA CONFIGURATION ###
+    # Data
     config.data_root = '/scratch/tvnguyen/datasets'
     config.data_name = '8p_ZhaoPlumCOM'
     config.num_datasets = 1
@@ -20,19 +20,16 @@ def get_config():
         'dm_alpha', 'dm_beta', 'dm_gamma', 'dm_log_rdm', 'dm_log_rho0',
         'df_beta0', 'df_log_ra',
     )
-    # Measured conditioning variables (cond), fixed or MC-sampled at
-    # inference; here the stellar half-light radius.
+    # Measured conditioning variables (cond), fixed or sampled at
+    # inference. Here the stellar half-light radius.
     config.cond_labels = ('stellar_log_rstar_kpc',)
     config.train_frac = 0.8
     config.num_workers = 0
-    # Cap the stars used to measure the pos/vel/vel_error normalization.
-    # Those statistics are min/max and the pipeline redraws projection
-    # and noise each call, so no finite sample pins them down; a cap
-    # narrows them, which is a real effect, not just a speed-up. Leave
-    # unset to use every training star. theta/cond stay exact either way.
+    # Number of stars used for the pos/vel/vel_error normalization.
+    # Unset: every training star.
     # config.norm_max_stars = 5_000_000
 
-    ### LOGGING AND WANDB CONFIGURATION ###
+    # Logging and wandb
     config.workdir = './runs'
     config.wandb_project = 'nle_dsph_example'
     config.entity = None
@@ -41,7 +38,7 @@ def get_config():
     config.reset_optimizer = True
     config.enable_progress_bar = True
 
-    ### MODEL CONFIGURATION ###
+    # Model
     config.model = model = ConfigDict()
 
     # Velocity is always modeled. False: p(x, y, v | theta, err).
@@ -65,7 +62,7 @@ def get_config():
     # model.context_embedding.batch_norm = False
     # model.context_embedding.dropout = 0.0
 
-    ### OBSERVATION PIPELINE (pre_transforms) ###
+    # Observation pipeline (pre_transforms)
     config.pre_transforms = pre_transforms = ConfigDict()
     pre_transforms.apply_projection = True
     pre_transforms.projection_args = {'use_proper_motions': False}
@@ -77,7 +74,7 @@ def get_config():
         'width_range': (5.0, 30.0),
     }
 
-    ### OPTIMIZER AND SCHEDULER CONFIGURATION ###
+    # Optimizer and scheduler
     config.optimizer = optimizer = ConfigDict()
     optimizer.name = 'AdamW'
     optimizer.lr = 1e-3
@@ -90,7 +87,7 @@ def get_config():
     scheduler.eta_min = 1e-6
     scheduler.interval = 'step'
 
-    ### TRAINING CONFIGURATION ###
+    # Training
     config.accelerator = 'gpu'
     config.train_batch_size = 1024
     config.eval_batch_size = 1024

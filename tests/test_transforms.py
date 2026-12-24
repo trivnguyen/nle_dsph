@@ -1,4 +1,4 @@
-"""Unit tests for the per-star container and the observation pipeline."""
+"""Tests for StarBatch and the observation pipeline."""
 
 import numpy as np
 import torch
@@ -28,7 +28,7 @@ def make_batch(n_stars=256, seed=0):
 
 
 def test_clone_does_not_alias_the_original():
-    """Transforms clone before mutating; a shared buffer would corrupt it."""
+    """clone copies the tensors rather than sharing them."""
     batch = make_batch(8)
     copy = batch.clone()
 
@@ -40,7 +40,7 @@ def test_clone_does_not_alias_the_original():
 
 
 def test_clone_preserves_none_fields():
-    """vel_error is None before the pipeline runs and must stay None."""
+    """clone keeps None fields as None."""
     copy = StarBatch(pos=torch.zeros(4, 3), vel=torch.zeros(4, 3)).clone()
 
     assert copy.vel_error is None
@@ -49,7 +49,7 @@ def test_clone_preserves_none_fields():
 
 
 def test_projection_does_not_mutate_the_input_batch():
-    """The loader reuses its tensors across epochs."""
+    """RandomProjection leaves the input batch unchanged."""
     batch = make_batch(32)
     before = batch.pos.clone()
 
@@ -59,7 +59,7 @@ def test_projection_does_not_mutate_the_input_batch():
 
 
 def test_projected_radius_never_exceeds_the_three_d_radius():
-    """pos loses the line-of-sight axis, so R_proj <= r, never more."""
+    """The projected radius never exceeds the 3-D radius."""
     batch = make_batch(256)
 
     out = RandomProjection()(batch)
@@ -68,7 +68,7 @@ def test_projected_radius_never_exceeds_the_three_d_radius():
 
 
 def test_projection_with_proper_motions_preserves_the_speed():
-    """All three velocity components kept: a rotation preserves |v|."""
+    """With proper motions, the projection preserves |v|."""
     batch = make_batch(256)
 
     out = RandomProjection(use_proper_motions=True)(batch)
@@ -78,7 +78,7 @@ def test_projection_with_proper_motions_preserves_the_speed():
 
 
 def test_projection_drops_one_velocity_component_by_default():
-    """v_los only, unless proper motions are asked for."""
+    """The projection keeps v_los only unless proper motions are set."""
     batch = make_batch(16)
 
     los_only = RandomProjection()(batch)
@@ -90,7 +90,7 @@ def test_projection_drops_one_velocity_component_by_default():
 
 
 def test_pipeline_sets_vel_error_and_perturbs_only_that_component():
-    """The sampler writes a sigma and noises the column it names."""
+    """The noise model sets vel_error and perturbs only its column."""
     batch = make_batch(512)
 
     torch.manual_seed(0)
@@ -110,13 +110,13 @@ def test_pipeline_sets_vel_error_and_perturbs_only_that_component():
 
 
 def test_uncertainty_requires_its_arguments():
-    """Silently skipping the noise model would train the wrong likelihood."""
+    """apply_uncertainty without uncertainty_args raises ValueError."""
     assert raises(ValueError, 'uncertainty_args', build_transformation,
                   apply_uncertainty=True, uncertainty_args=None)
 
 
 def test_norm_dict_has_a_loc_and_a_positive_scale_for_every_field():
-    """The model divides by these; a zero scale is a silent inf."""
+    """The norm dict has a loc and a positive scale for every field."""
     norm = compute_field_norm(
         make_batch(1024), batch_size=256, apply_projection=True,
         apply_uncertainty=True, uncertainty_args=UNCERTAINTY_ARGS)
@@ -127,7 +127,7 @@ def test_norm_dict_has_a_loc_and_a_positive_scale_for_every_field():
 
 
 def test_norm_dict_scale_is_floored_for_an_unperturbed_component():
-    """Without a noise model vel_error is all zeros: scale must not be 0."""
+    """vel_error_scale is positive without a noise model."""
     norm = compute_field_norm(
         make_batch(256), batch_size=128, apply_projection=True,
         apply_uncertainty=False)
@@ -136,7 +136,7 @@ def test_norm_dict_scale_is_floored_for_an_unperturbed_component():
 
 
 def test_norm_dict_maps_theta_onto_minus_one_to_one():
-    """theta uses midrange/half-range, so its box lands exactly on [-1, 1]."""
+    """The theta norm maps the sampled box onto [-1, 1]."""
     batch = make_batch(2048)
     norm = compute_field_norm(
         batch, batch_size=512, apply_projection=True,
@@ -149,7 +149,7 @@ def test_norm_dict_maps_theta_onto_minus_one_to_one():
 
 
 def test_norm_dict_is_chunk_size_independent():
-    """Stats are streamed in chunks; the answer must not depend on how."""
+    """The norm dict does not depend on the chunk size."""
     batch = make_batch(1024)
     kwargs = dict(apply_projection=False, apply_uncertainty=False)
 

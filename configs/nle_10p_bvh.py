@@ -1,30 +1,15 @@
-"""Per-star NLE on 10p_ZhaoPlumJeansBVH_ktwin (BvH anisotropy).
+"""NLE on 10p_ZhaoPlumJeansBVH_ktwin (Baes & van Hese anisotropy).
 
-Models p(v_los | log10 R, theta, log r_star, sigma_v) with the same
-recipe as the production 8p run (`nle_8p_v4_prod.py`, arm A: NSF with 4
-transforms of (128, 128), 8 bins, context MLP -> 64, batch 16384, 500k
-steps, fp32), changed only where the dataset differs:
-
-  labels   7 -> 9: the Zhao density parameters plus the four Baes & van
-           Hese anisotropy parameters (df_betasym0, df_betasyminf,
-           df_log_r0, df_n_aniso). The *symmetrized* beta is the label,
-           as in the NPE config; the raw df_beta0/df_betainf reach -18
-           and are not modeled.
-  data     24 shards on tara = 2.32M galaxies, 226M stars (5.4 GB in
-           float32), against 57 shards / 5.5M / 540M for 8p. 500k steps
-           at batch 16384 is then ~36 epochs rather than ~15; the
-           distinct-theta count, not the epoch count, is what limits
-           what the model can learn.
-  context  12-d (log R, 9 theta, log r_star, sigma_v) vs 10-d for 8p.
-
-Known caveat, inherited from the dataset and shared with the NPE run on
-it: the ktwin sampler clamps the kurtosis, and `frac_clamped` is
-non-zero for 57% of galaxies (mean 0.23). Those galaxies are kept, so
-the likelihood is learned for the simulator as it stands - filtering
-here would train against a different prior from the NPE's.
+Models p(v_los | log10 R, theta, log r_star, sigma_v) with the model
+and schedule of nle_8p_v4_prod.py on 24 shards (2.32M galaxies, 226M
+stars). theta is the five Zhao density parameters and the four Baes &
+van Hese anisotropy parameters, with the symmetrized beta
+(df_betasym0, df_betasyminf) as in the NPE config.
 
     ./slurm/train_nle.sh configs/nle_10p_bvh.py
 """
+
+import os
 
 from ml_collections import ConfigDict
 
@@ -34,9 +19,10 @@ def get_config():
     config.seed_data = 976513
     config.seed_training = 413245676
 
-    config.data_root = '/home/tnguyen/scratch/projects/sbi_dsph/datasets'
+    config.data_root = os.path.expanduser(
+        '~/scratch/dsph/sims/training/datasets')
     config.data_name = '10p_ZhaoPlumJeansBVH_ktwin'
-    config.num_datasets = 24           # every shard present on tara
+    config.num_datasets = 24
     config.init = 0
     config.labels = (
         'dm_alpha', 'dm_beta', 'dm_gamma', 'dm_log_rdm', 'dm_log_rho0',
@@ -49,8 +35,8 @@ def get_config():
     config.data_on_device = True
     config.num_workers = 0
 
-    config.workdir = ('/home/tnguyen/scratch/projects/sbi_dsph/'
-                      'trained_models/nle')
+    config.workdir = os.path.expanduser(
+        '~/scratch/dsph/models/trained_models/nle')
     config.wandb_project = 'nle_10p_ZhaoPlumJeansBVH_ktwin'
     config.entity = 'sbi_dsph'
     config.name = 'prod_24sh_A'

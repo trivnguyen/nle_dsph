@@ -1,3 +1,4 @@
+"""Gaussian measurement noise on the velocities."""
 
 import torch
 import numpy as np
@@ -7,27 +8,35 @@ from .basic import StarBatch
 
 class UncertaintySampler:
     """
-    Sample a per-star measurement sigma for one velocity component, add
-    Gaussian noise to that component, and record the sigma in
-    `batch.vel_error` so the NLE model can condition on it.
+    Draw a measurement sigma for each star, add Gaussian noise of that
+    sigma to one velocity component, and record it in `batch.vel_error`.
     """
     def __init__(self, distribution_type, vel_idx, **params):
         """
         Args:
-            distribution_type: distribution to sample the sigma from
-                ('uniform', 'gaussian', 'jeffreys', 'gamma',
-                'uniform_varied', 'jeffreys_varied').
-            vel_idx: Column of `batch.vel` (and `batch.vel_error`) to
+            distribution_type: Distribution of sigma: 'uniform',
+                'gaussian', 'jeffreys', 'gamma', 'uniform_varied' or
+                'jeffreys_varied'.
+            vel_idx: Column of `batch.vel` and `batch.vel_error` to
                 perturb, e.g. 0 for v_los.
-            **params: Parameters for the distribution
-                For 'uniform': low, high (range for uniform sampling of std)
-                For 'gaussian': mean, std (parameters for Gaussian sampling of std)
+            **params: Parameters of the distribution.
+                'uniform': low, high.
+                'gaussian': mean, std, truncated at sigma = 0.
+                'jeffreys': low, high, with p(sigma) ∝ 1 / sigma.
+                'gamma': alpha, beta, x0, with
+                p(sigma) ∝ sigma^alpha exp[-(sigma / x0)^beta].
+                'uniform_varied', 'jeffreys_varied': low_range,
+                width_range. low and width are drawn once per batch,
+                then sigma in [low, low + width].
+
+        Raises:
+            ValueError: If the distribution is unknown or its
+                parameters are missing or out of range.
         """
         self.distribution_type = distribution_type
         self.vel_idx = vel_idx
         self.params = params
 
-        # Validate parameters
         if distribution_type == 'uniform':
             if 'low' not in params or 'high' not in params:
                 raise ValueError("Uniform distribution requires 'low' and 'high' parameters")
@@ -83,13 +92,13 @@ class UncertaintySampler:
 
     def sample_uncertainty_std(self, n_samples=1):
         """
-        Sample uncertainty standard deviation values.
+        Draw measurement sigmas.
 
         Args:
-            n_samples: Number of std values to sample
+            n_samples: Number of sigmas.
 
         Returns:
-            std_values: Tensor of sampled standard deviation values (no gradient)
+            (n_samples,) tensor of sigma, detached.
         """
         if self.distribution_type == 'uniform':
             low = self.params['low']
@@ -99,23 +108,19 @@ class UncertaintySampler:
             mean = self.params['mean']
             std = self.params['std']
 
-            # Use truncated Gaussian with lower bound at 0
-            # Define truncation bounds in terms of standard deviations from mean
+            # Gaussian truncated at sigma = 0, bounds in units of std
             a = (0 - mean) / std  # Lower bound in standardized form
             b = float('inf')      # Upper bound (no upper limit)
 
-            # Sample from truncated normal
             samples = truncnorm.rvs(a, b, loc=mean, scale=std, size=n_samples)
             std_values = torch.tensor(samples, dtype=torch.float32)
         elif self.distribution_type == 'jeffreys':
-            # Jeffreys prior for a Gaussian with known mean: p(sigma) = 1 / sigma
-            # This assumes the mean is known and we're only estimating sigma
             low = self.params['low']
             high = self.params['high']
             if low <= 0 or high <= 0:
                 raise ValueError("Jeffreys prior requires 'low' and 'high' to be positive")
 
-            # sample log sigma uniformly to get p(sigma) ∝ 1/sigma
+            # log sigma uniform: p(sigma) ∝ 1 / sigma
             log_low = np.log(low)
             log_high = np.log(high)
             log_std_values = torch.rand(n_samples) * (log_high - log_low) + log_low
@@ -125,10 +130,9 @@ class UncertaintySampler:
             beta = self.params['beta']
             x0 = self.params['x0']
 
-            # shape parameter for gamma distribution
+            # sigma = x0 z^(1 / beta), z ~ Gamma((alpha + 1) / beta, 1)
             k = (alpha + 1) / beta
 
-            # Sample from Gamma(k, 1) distribution and x = x0 * z^(1 / beta)
             gamma_dist = torch.distributions.Gamma(k, 1)
             z = gamma_dist.sample((n_samples,))
             std_values = x0 * torch.pow(z, 1 / beta)
@@ -136,7 +140,7 @@ class UncertaintySampler:
             low_range = self.params['low_range']
             width_range = self.params['width_range']
 
-            # ensure that high and low are sampled once per batch
+            # one (low, width) per batch
             low_samples = torch.rand(1) * (low_range[1] - low_range[0]) + low_range[0]
             width_samples = torch.rand(1) * (width_range[1] - width_range[0]) + width_range[0]
             std_values = low_samples + torch.rand(n_samples) * width_samples
@@ -144,7 +148,7 @@ class UncertaintySampler:
             low_range = self.params['low_range']
             width_range = self.params['width_range']
 
-            # ensure that high and low are sampled once per batch
+            # one (low, width) per batch
             low_samples = torch.rand(1) * (low_range[1] - low_range[0]) + low_range[0]
             width_samples = torch.rand(1) * (width_range[1] - width_range[0]) + width_range[0]
             log_low_samples = torch.log(low_samples)
@@ -159,16 +163,15 @@ class UncertaintySampler:
 
     def __call__(self, batch: StarBatch) -> StarBatch:
         """
-        Perturb one velocity component with Gaussian measurement noise and
-        record its sigma in `batch.vel_error`.
+        Add Gaussian noise to one velocity component.
 
         Args:
-            batch: StarBatch with a projected `batch.vel` of shape (B, k).
+            batch: StarBatch with projected `vel` of shape (B, k).
 
         Returns:
-            batch: Modified StarBatch. `batch.vel[:, vel_idx]` is noised and
-                `batch.vel_error[:, vel_idx]` holds the sampled sigma (the
-                error tensor is allocated as zeros on first use).
+            New StarBatch with `vel[:, vel_idx]` noised and
+            `vel_error[:, vel_idx]` set to the drawn sigma.
+            `vel_error` starts as zeros if it was None.
         """
         batch = batch.clone()  # Ensure we don't modify the original batch
         vel = batch.vel
@@ -192,7 +195,7 @@ class UncertaintySampler:
         return batch
 
     def get_distribution_info(self):
-        """Return information about the current distribution configuration."""
+        """Return the distribution type and its parameters."""
         return {
             'distribution_type': self.distribution_type,
             'parameters': self.params

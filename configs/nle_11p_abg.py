@@ -1,33 +1,16 @@
-"""Per-star NLE on 11p_ZhaoABGCOM_v2 (free alpha-beta-gamma tracer).
+"""NLE on 11p_ZhaoABGCOM_v2 (Zhao alpha-beta-gamma tracer profile).
 
-Models p(v_los | log10 R, theta, tracer shape, log r_star, sigma_v)
-with the production 8p recipe (`nle_8p_v4_prod.py`, arm A: NSF with 4
-transforms of (128, 128), 8 bins, context MLP -> 64, batch 16384, 500k
-steps, fp32), changed only where the dataset differs:
-
-  labels   the same seven Zhao + Osipkov-Merritt parameters as 8p. The
-           four extra dataset parameters are the *tracer's* light
-           profile, which is measured photometrically, not inferred.
-  cond     1 -> 4: stellar_log_rstar_kpc, stellar_alpha, stellar_beta,
-           stellar_gamma, in the NPE config's order
-           (`chebconv_11params_abg_v2.py`) so both kinds carry the same
-           conditioning vector.
-
-           `stellar_log_rstar_kpc` is the tracer's Zhao **scale**
-           radius, which is what the simulator drew and what the shape
-           parameters refer to; `stellar_log_rhalf_kpc` (also in the
-           file) is the derived half-light radius and is deliberately
-           NOT used. Conditioning on the half-light radius instead
-           would be conditioning on a function of the four, and the
-           flow would have to invert it.
-
-  data     53 shards on tara = 5.25M galaxies, 500M stars (12.0 GB in
-           float32); 500k steps at batch 16384 is ~16 epochs, the same
-           as the 8p production run.
-  context  13-d (log R, 7 theta, 4 tracer, sigma_v) vs 10-d for 8p.
+Models p(v_los | log10 R, theta, tracer profile, sigma_v) with the
+model and schedule of nle_8p_v4_prod.py on 53 shards (5.25M galaxies,
+500M stars). theta is the seven Zhao and Osipkov-Merritt parameters.
+The tracer's Zhao profile is a condition, not a label, in the order of
+the NPE config chebconv_11params_abg_v2.py. stellar_log_rstar_kpc is
+the tracer's Zhao scale radius, not the half-light radius.
 
     ./slurm/train_nle.sh configs/nle_11p_abg.py
 """
+
+import os
 
 from ml_collections import ConfigDict
 
@@ -37,9 +20,10 @@ def get_config():
     config.seed_data = 4768732
     config.seed_training = 687765413
 
-    config.data_root = '/home/tnguyen/scratch/projects/sbi_dsph/datasets'
+    config.data_root = os.path.expanduser(
+        '~/scratch/dsph/sims/training/datasets')
     config.data_name = '11p_ZhaoABGCOM_v2'
-    config.num_datasets = 53           # every shard present on tara
+    config.num_datasets = 53
     config.init = 0
     config.labels = (
         'dm_alpha', 'dm_beta', 'dm_gamma', 'dm_log_rdm', 'dm_log_rho0',
@@ -55,8 +39,8 @@ def get_config():
     config.data_on_device = True
     config.num_workers = 0
 
-    config.workdir = ('/home/tnguyen/scratch/projects/sbi_dsph/'
-                      'trained_models/nle')
+    config.workdir = os.path.expanduser(
+        '~/scratch/dsph/models/trained_models/nle')
     config.wandb_project = 'nle_11p_ZhaoABGCOM_v2'
     config.entity = 'sbi_dsph'
     config.name = 'prod_53sh_A'

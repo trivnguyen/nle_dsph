@@ -1,17 +1,17 @@
-"""Error-convolution test: noiseless vs noisy per-star NLE on small data.
+"""Error-convolution test: NLEs with and without measurement noise.
 
     ./slurm/train_nle.sh configs/nle_8p_v4_errtest.py:clean
     ./slurm/train_nle.sh configs/nle_8p_v4_errtest.py:noisy
 
-`clean` models p(v_true | log R, theta, log r_half) with no measurement
-noise and no sigma in the context; `noisy` is the usual
-p(v_obs | log R, theta, log r_half, sigma_v); `joint` models
-p(x, y, v_obs | theta, log r_half, sigma_v) with the sky position as a
-target (the control for the selection-function test). Both: 2 shards (~200k
-galaxies, 20M stars), the T2 architecture, batch 16384, 30k steps, same
-data seed, same galaxy split. The check
-(diagnostics/check_error_convolution.py):
-convolving `clean` with N(0, sigma^2) should reproduce `noisy`.
+Arms:
+  clean  p(v_true | log R, theta, log r_half), no noise or sigma_v
+  noisy  p(v_obs | log R, theta, log r_half, sigma_v)
+  joint  p(x, y, v_obs | theta, log r_half, sigma_v), sky position as
+         a target
+Every arm: 2 shards (~200k galaxies, 20M stars), the architecture of
+nle_8p_v4_prod.py, batch 16384, 30k steps, the same data seed and
+galaxy split. Convolving `clean` with N(0, sigma_v^2) should
+reproduce `noisy` (diagnostics/check_error_convolution.py).
 """
 
 from configs.nle_8p_v4_prod import get_config as _prod
@@ -40,8 +40,7 @@ def get_config(arm='noisy'):
         config.pre_transforms.apply_uncertainty = False
         config.pre_transforms.uncertainty_args = None
     if arm == 'joint':
-        # p(x, y, v_los | theta, log r_half, sigma): position modeled, not
-        # conditioned on. Control for the selection-function comparison.
+        # Sky position modeled, not conditioned on.
         config.model.condition_on_position = False
         config.model.condition_on_radius = False
 

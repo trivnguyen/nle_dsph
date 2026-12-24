@@ -1,4 +1,4 @@
-"""Unit tests for the analytic Zhao profile."""
+"""Tests for the analytic Zhao profile."""
 
 import numpy as np
 
@@ -18,7 +18,7 @@ def test_density_equals_rho0_at_the_scale_radius():
 
 
 def test_slope_runs_from_minus_gamma_to_minus_beta():
-    """The logarithmic slope has the inner and outer limits it claims."""
+    """The log slope tends to -gamma inside and -beta outside."""
     gamma, beta = 0.7, 4.5
     theta = np.array([[1.0, beta, gamma, 0.0]])
 
@@ -29,7 +29,7 @@ def test_slope_runs_from_minus_gamma_to_minus_beta():
 
 
 def test_slope_matches_numerical_derivative_of_log_density():
-    """zhao_slope is d ln rho / d ln r of zhao_logrho, not an approximation."""
+    """zhao_slope equals d ln rho / d ln r of zhao_logrho."""
     theta = np.array([[1.3, 3.6, 1.1, -0.2, 6.5]])
     r, h = 0.4, 1e-5
 
@@ -41,7 +41,7 @@ def test_slope_matches_numerical_derivative_of_log_density():
 
 
 def test_log_rho_150_agrees_with_zhao_logrho_at_150_pc():
-    """The summary statistic is the profile, with r_dm converted to kpc."""
+    """log_rho_150 equals zhao_logrho at 0.15 kpc, r_dm in kpc."""
     log_rstar = -0.55
     theta = np.array([[1.2, 3.9, 1.4, 0.6, 6.1, -0.3, 0.1]])
 
@@ -53,7 +53,7 @@ def test_log_rho_150_agrees_with_zhao_logrho_at_150_pc():
 
 
 def test_log_rho_150_ignores_columns_past_the_fifth():
-    """Label vectors carry beta0 and log_ra; the density must not see them."""
+    """log_rho_150 ignores theta columns past the fifth."""
     base = [1.2, 3.9, 1.4, 0.6, 6.1]
     with_df = np.array([base + [-0.3, 0.1]])
     without_df = np.array([base])
@@ -63,8 +63,7 @@ def test_log_rho_150_ignores_columns_past_the_fifth():
 
 
 def test_log_rho_150_does_not_mutate_its_input():
-    """It shifts dm_log_rdm into kpc; doing that in place would corrupt
-    a posterior chain on the second call."""
+    """log_rho_150 leaves its input unchanged."""
     theta = np.array([[1.2, 3.9, 1.4, 0.6, 6.1, -0.3, 0.1]])
     before = theta.copy()
 
@@ -76,7 +75,7 @@ def test_log_rho_150_does_not_mutate_its_input():
 
 
 def test_log_rho_150_is_vectorised_over_samples():
-    """A posterior chain goes through in one call, row by row."""
+    """log_rho_150 on many rows equals row-by-row calls."""
     rng = np.random.default_rng(0)
     theta = rng.uniform([0.5, 2.5, -0.5, 0.0, 5.0],
                         [3.0, 10.0, 2.0, 2.5, 10.0], size=(32, 5))
@@ -89,7 +88,7 @@ def test_log_rho_150_is_vectorised_over_samples():
 
 
 def test_steeper_inner_slope_means_more_mass_well_inside_the_scale_radius():
-    """Monotonicity in gamma, at a radius where gamma dominates."""
+    """A larger gamma gives a higher density at r << r_dm."""
     shallow = np.array([[1.0, 3.0, 0.5, 0.0, 7.0]])
     steep = np.array([[1.0, 3.0, 1.5, 0.0, 7.0]])
     r = np.array([0.01])
@@ -98,7 +97,7 @@ def test_steeper_inner_slope_means_more_mass_well_inside_the_scale_radius():
 
 
 def test_log_rho_150_accepts_one_rstar_per_row():
-    """A sampled conditioning gives each posterior row its own r_star."""
+    """log_rho_150 accepts one r_star per theta row."""
     theta = np.array([[1.2, 3.9, 1.4, 0.6, 6.1],
                       [1.2, 3.9, 1.4, 0.6, 6.1]])
     log_rstar = np.array([-0.60, -0.50])

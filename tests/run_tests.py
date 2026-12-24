@@ -1,8 +1,5 @@
 """Run every `test_*` function in the test modules beside this file.
 
-No framework: pytest is not a dependency of this project, and these
-checks have to run anywhere the package does.
-
     python tests/run_tests.py            # all modules
     python tests/run_tests.py profiles   # one module, by suffix
 """

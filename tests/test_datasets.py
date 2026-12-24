@@ -1,4 +1,4 @@
-"""Unit tests for the per-star dataloader assembly and the split."""
+"""Tests for dataloader assembly and the train/val split."""
 
 import numpy as np
 import torch
@@ -29,7 +29,7 @@ def make_fake_dataset(n_galaxies=40, seed=0):
 
 
 def test_split_never_puts_one_galaxy_in_both_sets():
-    """The whole point of splitting by galaxy rather than by star."""
+    """No galaxy has stars in both the train and val sets."""
     _, graph_feats = make_fake_dataset()
     num_stars = graph_feats['num_stars']
 
@@ -41,7 +41,7 @@ def test_split_never_puts_one_galaxy_in_both_sets():
 
 
 def test_split_is_a_partition_of_every_star():
-    """No star is dropped and none is counted twice."""
+    """Every star is in exactly one of the train and val sets."""
     _, graph_feats = make_fake_dataset()
     num_stars = graph_feats['num_stars']
 
@@ -52,7 +52,7 @@ def test_split_is_a_partition_of_every_star():
 
 
 def test_split_is_reproducible_for_a_given_seed():
-    """A resumed run must reuse the split it trained on."""
+    """The split is fixed by the seed and changes with it."""
     _, graph_feats = make_fake_dataset()
     num_stars = graph_feats['num_stars']
 
@@ -65,7 +65,7 @@ def test_split_is_reproducible_for_a_given_seed():
 
 
 def test_graph_features_broadcast_to_each_galaxy_own_stars():
-    """A galaxy's theta must land on its stars, not on its neighbour's."""
+    """Each galaxy's features are repeated over its own stars."""
     num_stars = np.array([3, 1, 2])
     graph_feats = {'a': np.array([10.0, 20.0, 30.0])}
 
@@ -76,7 +76,7 @@ def test_graph_features_broadcast_to_each_galaxy_own_stars():
 
 
 def test_star_tensors_are_consistent_in_length():
-    """pos, vel, theta and cond are all one row per star."""
+    """pos, vel, theta and cond have one row per star."""
     node_feats, graph_feats = make_fake_dataset()
 
     pos, vel, theta, cond, num_stars = _build_star_tensors(
@@ -90,7 +90,7 @@ def test_star_tensors_are_consistent_in_length():
 
 
 def test_cond_is_none_when_no_cond_labels_are_asked_for():
-    """A model with no conditioning must not be handed an empty one."""
+    """cond is None when no cond labels are given."""
     node_feats, graph_feats = make_fake_dataset()
 
     *_, cond, _ = _build_star_tensors(node_feats, graph_feats, LABELS, None)
@@ -99,7 +99,7 @@ def test_cond_is_none_when_no_cond_labels_are_asked_for():
 
 
 def test_collate_returns_a_raw_untransformed_batch():
-    """The loader only packages; the model applies the pipeline."""
+    """collate_star_batch returns an untransformed batch."""
     samples = [(torch.zeros(3), torch.zeros(3), torch.zeros(2),
                 torch.zeros(1)) for _ in range(4)]
 
@@ -112,7 +112,7 @@ def test_collate_returns_a_raw_untransformed_batch():
 
 
 def test_prepare_dataloaders_yields_star_batches_and_a_norm_dict():
-    """End to end on a fake shard: the training script's contract."""
+    """prepare_dataloaders yields star batches and a norm dict."""
     node_feats, graph_feats = make_fake_dataset()
 
     train_loader, val_loader, norm_dict = prepare_dataloaders(

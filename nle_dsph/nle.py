@@ -1,11 +1,4 @@
-"""Neural Likelihood Estimation (NLE).
-
-The model learns the likelihood p(observables | theta, cond) for a single star
-with a conditional normalizing flow, and can sample observables from it.
-
-Velocity is always modeled in the NF. The sky positions are modeled too by default, or fed
-as context when `condition_on_position=True` and/or `condition_on_radius=True`.
-"""
+"""Neural likelihood estimator for single stars."""
 
 import pytorch_lightning as pl
 import torch
@@ -25,7 +18,20 @@ def build_flow(
     num_bins: int = 8,
     activation: str = None,
 ):
-    """Build a conditional zuko flow for p(target | context)."""
+    """Build a conditional zuko flow for p(target | context).
+
+    Args:
+        features: Dimension of the target.
+        context: Dimension of the context.
+        flow_type: 'spline' (NSF) or 'maf'.
+        num_transforms: Number of flow transforms.
+        hidden_features: Hidden layer sizes of each transform.
+        num_bins: Number of spline bins for `flow_type='spline'`.
+        activation: Activation name. None to use zuko default.
+
+    Returns:
+        The conditional zuko flow.
+    """
     kwargs = dict(transforms=num_transforms, hidden_features=hidden_features)
     if activation is not None:
         kwargs['activation'] = get_activation(
@@ -39,40 +45,35 @@ def build_flow(
 
 
 class NLE(pl.LightningModule):
-    """Conditional-flow likelihood p(target | context) over single stars.
+    """Conditional flow likelihood p(target | context) of one star.
 
-    Parameters
-    ----------
-    norm_dict : dict
-        Per-field location/scale from `transforms.compute_field_norm`.
-    condition_on_position : bool, default=False
-        If True, model p(v | x, y, theta, cond, err); else p(x, y, v | ...).
-    condition_on_radius : bool, default=False
-        With `condition_on_position`, replace the (x, y) context by the
-        single feature log10 R, the projected radius. The physical
-        likelihood p(v_los | R, theta) is axisymmetric, so this removes
-        a symmetry the flow would otherwise have to learn and makes the
-        context independent of the sky orientation.
-    condition_on_angle : bool, default=False
-        With `condition_on_radius`, append X/R and Y/R (the direction of
-        the star on the sky) to log10 R. Needed once the model is not
-        axisymmetric on the sky, e.g. with `AddRotation`, whose rotation
-        axis projects onto +Y.
-    condition_on_error : bool, default=True
-        Include the per-star measurement sigma `vel_error` in the context.
-        False for a model trained on noiseless velocities, which then
-        learns p(v_true | ...) and takes batches with `vel_error=None`.
-    flows_args : Mapping, optional
-        Passed to `build_flow`.
-    context_embedding_args : Mapping, optional
-        If given, a single MLP embeds the full context before the flow.
-        Keys: hidden_sizes, output_size, act_name, act_args, batch_norm,
-        dropout.
-    optimizer_args, scheduler_args : Mapping, optional
-        Passed to `utils.configure_optimizers`.
-    pre_transforms : callable, optional
-        Observation pipeline (projection + uncertainty) applied to raw
-        batches during training only.
+    Args:
+        norm_dict: Normalization dictionary from
+            `transforms.compute_field_norm`.
+        condition_on_position: If True, model
+            p(v | x, y, theta, cond, err), else
+            p(x, y, v | theta, cond, err).
+        condition_on_radius: Requires `condition_on_position`. If True,
+            model p(v | log10 R, theta, cond, err).
+        condition_on_error: Include the velocity uncertainty
+            `vel_error` in the context. False for a model trained on
+            noiseless velocities, which takes batches with
+            `vel_error=None`.
+        flows_args: Keyword arguments for `build_flow`.
+        context_embedding_args: If given, keyword arguments of an MLP
+            that embeds the context before the flow.
+        optimizer_args: Optimizer config for `configure_optimizers`.
+        scheduler_args: LR scheduler config for
+            `configure_optimizers`.
+        pre_transforms: Augmentation pipeline applied to raw training
+            batches.
+        condition_on_angle: Requires `condition_on_radius`. If True,
+            model p(v | log10 R, X/R, Y/R, theta, cond, err).
+
+    Raises:
+        ValueError: If `condition_on_radius` is set without
+            `condition_on_position`, or `condition_on_angle` without
+            `condition_on_radius`.
     """
 
     def __init__(
@@ -111,8 +112,6 @@ class NLE(pl.LightningModule):
         self._register_norm(norm_dict)
         self._setup_model()
 
-    # -- setup --------------------------------------------------------------
-
     def _register_norm(self, norm_dict: dict):
         self.has_cond = 'cond_loc' in norm_dict
         fields = ['pos', 'vel', 'vel_error', 'theta']
@@ -133,9 +132,7 @@ class NLE(pl.LightningModule):
         if self.has_cond:
             dims['cond'] = len(self.norm_dict['cond_loc'])
 
-        # Velocity is always the target; position is target unless conditioned
-        # on. theta and cond are always context, followed by vel_error
-        # (unless the model is noiseless).
+        # Context order: [pos], theta, [cond], [vel_error].
         context = ['theta'] + (['cond'] if self.has_cond else [])
         if self.condition_on_error:
             context.append('vel_error')
@@ -173,16 +170,13 @@ class NLE(pl.LightningModule):
         n_flow = sum(p.numel() for p in self.flow.parameters())
         print(f"[NLE] Flow built with {n_flow:,} parameters")
 
-    # -- normalization / assembly ------------------------------------------
-
     def _normalize(self, batch: StarBatch) -> StarBatch:
         """Normalize every present field to the training scale."""
         def norm(field, value):
             if value is None:
                 return None
             if field == 'pos' and self.condition_on_radius:
-                # Reason: log10 R in kpc spans ~[-3, 1.5]; a fixed
-                # scaling keeps norm_dict unchanged for this option.
+                # Fixed scaling of log10(R / kpc), not from norm_dict.
                 radius = value.norm(dim=1, keepdim=True)
                 log_r = torch.log10(radius + 1e-6)
                 if not self.condition_on_angle:
@@ -210,19 +204,16 @@ class NLE(pl.LightningModule):
         return torch.cat(cols, dim=1)
 
     def _flow_log_prob(self, norm_batch: StarBatch) -> torch.Tensor:
-        """Per-star log p(target | context) for a normalized StarBatch."""
+        """log p(target | context) for a normalized StarBatch."""
         target = self._assemble(norm_batch, self.target_fields)
         context = self.context_embedding(
             self._assemble(norm_batch, self.context_fields))
         return self.flow(context).log_prob(target)
 
-    # -- training -----------------------------------------------------------
-
     def _prepare_batch(self, batch: StarBatch) -> StarBatch:
-        """Augment (project + noise) then normalize a raw training batch.
+        """Augment (projection, noise) and normalize a training batch.
 
-        Batches flagged `transformed` (the fixed validation set) have been
-        through the pipeline already and are only normalized.
+        Batches flagged `transformed` are only normalized.
         """
         if self.pre_transforms is not None and not batch.transformed:
             batch = self.pre_transforms(batch)
@@ -236,10 +227,7 @@ class NLE(pl.LightningModule):
         return loss
 
     def validation_step(self, batch, batch_idx):
-        # Validation always runs in full fp32, whatever precision the
-        # training step uses: the val loss selects checkpoints, and the
-        # production model is evaluated in fp32 at inference, so the
-        # selection metric must be the fp32 density.
+        # Validation loss in fp32, whatever the training precision.
         with torch.autocast(device_type=self.device.type, enabled=False):
             loss = -self._flow_log_prob(self._prepare_batch(batch)).mean()
         self.log(
@@ -255,17 +243,18 @@ class NLE(pl.LightningModule):
     def transfer_batch_to_device(self, batch, device, dataloader_idx):
         return batch.to(device)
 
-    # -- inference (observed data in physical units) -----------------------
-
     @torch.no_grad()
     def log_prob(self, batch: StarBatch) -> torch.Tensor:
-        """Per-star log p(observables | theta, cond) for a physical batch.
+        """log p(observables | theta, cond) for an unnormalized batch.
 
-        `batch` holds the observed per-star fields (`pos`, `vel`,
-        `vel_error`) plus the candidate `theta` and `cond`, all broadcast to
-        one row per star by the caller. No augmentation is applied. Returns
-        a (n_stars,) tensor; summing over stars, priors, and MCMC are the
-        caller's job.
+        No augmentation is applied.
+
+        Args:
+            batch: `pos`, `vel`, `vel_error`, `theta` and `cond`, one
+                row per star.
+
+        Returns:
+            (n_stars,) tensor of log densities.
         """
         self.eval()
         return self._flow_log_prob(self._normalize(batch.to(self.device)))
@@ -274,9 +263,12 @@ class NLE(pl.LightningModule):
     def sample(self, batch: StarBatch, num_samples: int = 1) -> torch.Tensor:
         """Sample observables from p(target | context) for each star.
 
-        Uses the context assembled from `batch` (theta, cond, and the
-        conditioning observables). Returns physical-unit samples of shape
-        (n_stars, num_samples, target_dim).
+        Args:
+            batch: Context fields, unnormalized, one row per star.
+            num_samples: Samples per star.
+
+        Returns:
+            Unnormalized samples, (n_stars, num_samples, target_dim).
         """
         self.eval()
         norm_batch = self._normalize(batch.to(self.device))

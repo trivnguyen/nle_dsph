@@ -1,9 +1,4 @@
-"""Core per-star container for NLE.
-
-The container holds physical phase-space fields only. Feature extraction,
-the modeled-vs-conditioned split, and normalization are the NLE model's
-job, not the data pipeline's.
-"""
+"""Star container passed through the observation pipeline."""
 
 from dataclasses import dataclass
 
@@ -12,32 +7,23 @@ from torch import Tensor
 
 @dataclass
 class StarBatch:
-    """A batch of stars in phase space for per-star NLE.
-
-    Each row is one star. Fields are physical (unnormalized). After
-    `RandomProjection`, `pos` is the 2-D sky position and `vel` holds the
-    line-of-sight velocity (optionally with the two proper-motion
-    components). `vel_error` is the per-component measurement sigma set by
-    `UncertaintySampler` (training) or supplied from real data (inference),
-    and is always used as conditioning context.
+    """A batch of stars, one per row, in unnormalized units.
 
     Attributes:
-        pos: Positions, (B, 3) raw Cartesian; (B, 2) after projection.
-        vel: Velocities, (B, 3) raw; (B, k) after projection.
-        vel_error: Per-velocity measurement sigma, (B, k). None until set.
-        theta: Per-star inferred parameters, (B, n_params). None on real
-            observations.
-        cond: Per-star measured conditioning variables, (B, n_cond), e.g.
-            the stellar half-light radius. Distinct from `theta`: measured
-            (fixed or MC-sampled at inference), not inferred. None when unused.
-        transformed: True once the observation pipeline (projection +
-            noise) has been applied, so the model must not apply it again.
-            Set by the deterministic validation set; raw loader batches
-            leave it False.
-        log_jscale: Per-star log10 of the host galaxy's angular-momentum
-            scale R_h * V (kpc km/s; V is the halo v_c(R_h) or the
-            stars' sigma_3D), (B, 1). Read only by
-            `AddRotation`, never by the model. None when unused.
+        pos: (B, 3) Cartesian positions; (B, 2) sky positions after
+            `RandomProjection`.
+        vel: (B, 3) Cartesian velocities; (B, k) after projection,
+            v_los first, then the proper motions if kept.
+        vel_error: (B, k) measurement sigma of each velocity. None
+            until set.
+        theta: (B, n_params) inferred parameters. None for observed
+            data.
+        cond: (B, n_cond) measured conditioning variables, e.g. the
+            stellar half-light radius. None when unused.
+        transformed: True once the observation pipeline has been
+            applied.
+        log_jscale: (B, 1) log10 of the host galaxy's angular-momentum
+            scale R_h V [kpc km/s]. None when unused.
     """
 
     pos: Tensor
@@ -49,7 +35,7 @@ class StarBatch:
     log_jscale: Tensor | None = None
 
     def clone(self) -> "StarBatch":
-        """Return a deep copy so transforms never mutate their input."""
+        """Return a deep copy."""
         return StarBatch(
             pos=self.pos.clone(),
             vel=self.vel.clone(),
@@ -63,7 +49,14 @@ class StarBatch:
         )
 
     def to(self, device) -> "StarBatch":
-        """Move all present tensor fields to `device`."""
+        """Move all present tensor fields to `device`.
+
+        Args:
+            device: Target torch device.
+
+        Returns:
+            New StarBatch on `device`.
+        """
         return StarBatch(
             pos=self.pos.to(device),
             vel=self.vel.to(device),

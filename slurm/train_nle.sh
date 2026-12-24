@@ -1,25 +1,20 @@
 #!/bin/bash
-# train_nle.sh — local (no-SLURM) equivalent of slurm/train_nle.sbatch,
-# for tara (Linux, CUDA) and tucana (macOS, MPS). One script: the only
-# differences are the memory guard, which applies to tara alone, and how
-# each platform is asked about its hardware.
+# train_nle.sh: local (no-SLURM) equivalent of slurm/train_nle.sbatch,
+# for Linux (CUDA) and macOS (MPS). The memory guard is Linux only.
 #
 #   ./slurm/train_nle.sh configs/nle_8p_v4.py              # detached (default)
 #   ./slurm/train_nle.sh -f configs/nle_8p_v4.py           # stay in this shell
 #   ./slurm/train_nle.sh --time 12h configs/nle_8p_v4.py   # wall-clock limit
 #   ./slurm/train_nle.sh configs/nle_8p_v4.py --config.batch_size=256
 #
-# Mirrors the sbatch script's behaviour: a per-run directory with a manifest,
-# a config snapshot, and separate stdout/stderr logs. Unlike SLURM there is no
-# queue -- the run starts immediately and competes for the single GB10 GPU.
+# Each run gets a directory with a manifest, a config snapshot, and
+# stdout/stderr logs. There is no queue: the run starts immediately
+# (see queue_nle.sh).
 
 set -uo pipefail
 
 JOB_NAME="${JOB_NAME:-nle_train}"
 NLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# tara is a shared Linux box with a CUDA GPU and a memory budget;
-# tucana is a macOS workstation with 256 GB of unified memory and no
-# limit to respect. Everything else below is common to both.
 case "$(uname -s)" in
     Darwin) PLATFORM=mac ;;
     *)      PLATFORM=linux ;;
@@ -44,8 +39,8 @@ USAGE
     exit 1
 }
 
-# Hand-rolled parser: getopts cannot do long options, and we must not
-# consume the --config.* overrides meant for train_nle.py.
+# Hand-rolled parser: getopts cannot do long options, and the
+# --config.* overrides must pass through to train_nle.py.
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -f|--foreground) BACKGROUND=0; shift ;;
@@ -73,7 +68,7 @@ if [[ "$CONFIG" == *.py:* ]]; then
     CONFIG="${CONFIG%:"$CONFIG_ARG"}"
 fi
 
-# Resolve the config relative to nle_dsph/ if not found as given.
+# If not found as given, resolve the config relative to the repo root.
 if [[ ! -f "$CONFIG" ]]; then
     if [[ -f "$NLE_DIR/$CONFIG" ]]; then
         CONFIG="$NLE_DIR/$CONFIG"
@@ -86,12 +81,8 @@ CONFIG="$(cd "$(dirname "$CONFIG")" && pwd)/$(basename "$CONFIG")"
 CONFIG_FILE="$CONFIG"
 [[ -n "$CONFIG_ARG" ]] && CONFIG="$CONFIG:$CONFIG_ARG"
 
-# Memory guard. tara is shared and has no scheduler, and a 57-shard
-# device-resident run holds ~45 GB of unified memory; two of them plus
-# the loading peak of a third filled the 121 GB on 2026-10-07. Refuse to
-# start unless at least MIN_FREE_GB is available (override with
-# MIN_FREE_GB=... or FORCE=1), and never start a second full-data run.
-# tucana has no such limit and is skipped entirely.
+# Memory guard: refuse to start unless MIN_FREE_GB is available
+# (override with MIN_FREE_GB=... or FORCE=1).
 if [[ "$PLATFORM" == linux ]]; then
     MIN_FREE_GB="${MIN_FREE_GB:-60}"
     avail_gb=$(free -g | awk '/^Mem:/{print $7}')
@@ -102,11 +93,8 @@ if [[ "$PLATFORM" == linux ]]; then
     fi
 fi
 
-# Stand-in for $SLURM_JOB_ID: timestamp + PID is unique and sorts
-# chronologically. The detached child inherits the parent's directory
-# through RUN_DIR_PRESET and must not mint a second one from its own
-# PID, which is how an empty run dir was left behind on every
-# detached run.
+# Stand-in for $SLURM_JOB_ID: timestamp + PID. The detached child
+# reuses the parent's directory through RUN_DIR_PRESET.
 if [[ -n "${RUN_DIR_PRESET:-}" ]]; then
     RUN_DIR="$RUN_DIR_PRESET"
     RUN_ID="${RUN_DIR##*/${JOB_NAME}_}"
@@ -117,7 +105,7 @@ fi
 MANIFEST="$RUN_DIR/manifest.txt"
 mkdir -p "$RUN_DIR" || { echo "Cannot create $RUN_DIR" >&2; exit 1; }
 
-# Re-exec detached once the run dir exists, so the caller gets the real paths.
+# Re-exec detached once the run dir exists, so its path can be printed.
 if [[ "$BACKGROUND" == 1 ]]; then
     export JOB_NAME LOG_ROOT VENV_DIR
     RUN_DIR_PRESET="$RUN_DIR" \
@@ -129,14 +117,13 @@ if [[ "$BACKGROUND" == 1 ]]; then
     exit 0
 fi
 
-# Caches that would otherwise land in $HOME. Kept on scratch to match trillium,
-# where $HOME was read-only on compute nodes.
+# Caches on scratch rather than in $HOME.
 export XDG_CACHE_HOME="$HOME/scratch/cache"
 export MPLCONFIGDIR="$HOME/scratch/cache/matplotlib"
 export WANDB_CONFIG_DIR="$HOME/scratch/cache/wandb_config"
 export TORCH_HOME="$HOME/scratch/cache/torch"
 export NUMBA_CACHE_DIR="$HOME/scratch/cache/numba"
-export WANDB_DATA_DIR="${WANDB_DATA_DIR:-$HOME/scratch/wandb_data}"
+export WANDB_DATA_DIR="${WANDB_DATA_DIR:-$HOME/scratch/dsph/models/wandb_data}"
 export WANDB_X_SERVICE_WAIT=300
 mkdir -p "$XDG_CACHE_HOME" "$MPLCONFIGDIR" "$WANDB_CONFIG_DIR" "$TORCH_HOME" "$NUMBA_CACHE_DIR" "$WANDB_DATA_DIR"
 
@@ -170,7 +157,7 @@ log "wandb_data:   $WANDB_DATA_DIR (mode=${WANDB_MODE:-online})"
 cp -- "${CONFIG_FILE:-$CONFIG}" "$RUN_DIR/config_snapshot.py" 2>/dev/null || true
 
 # Activate directly: ~/.bashrc's venv-activate is not defined in a
-# non-interactive shell, same reason as on trillium.
+# non-interactive shell.
 if [[ ! -f "$VENV_DIR/bin/activate" ]]; then
     log "FATAL: no venv at $VENV_DIR"
     exit 1
@@ -193,9 +180,8 @@ cd "$NLE_DIR" || exit 1
 
 RUNNER=(python3 scripts/train_nle.py --config "$CONFIG" "${EXTRA_ARGS[@]}" --config.enable_progress_bar=False)
 
-# The wall-clock limit is enforced by a watchdog rather than timeout(1),
-# which macOS does not ship: TERM first so Lightning can write its
-# checkpoint, KILL a minute later if that did not take.
+# Wall-clock limit via a watchdog, since macOS has no timeout(1): TERM
+# first so Lightning can write its checkpoint, KILL 60 s later.
 TIME_LIMIT_SECONDS=""
 if [[ -n "$TIME_LIMIT" ]]; then
     number="${TIME_LIMIT%[smhd]}"

@@ -1,8 +1,4 @@
-"""Shared helpers for the NLE training script (setup, callbacks, fit loop).
-
-Adapted from the jgnn package to keep the wandb/checkpoint/trainer
-boilerplate identical to train_npe.
-"""
+"""NLE training helpers: logger, callbacks, trainer, data and model."""
 
 import json
 import os
@@ -26,12 +22,7 @@ from nle_dsph.nle import NLE
 
 
 def _wandb_server_reachable(timeout: float = 3.0) -> bool:
-    """Check whether the WandB API is reachable, with a short timeout.
-
-    Lets us pick 'online' vs 'offline' up front, so training doesn't stall
-    behind wandb's own connection retries on machines without internet
-    (e.g. HPC compute nodes).
-    """
+    """Whether the wandb API answers within `timeout` seconds."""
     try:
         socket.create_connection(
             ("api.wandb.ai", 443), timeout=timeout).close()
@@ -43,9 +34,13 @@ def _wandb_server_reachable(timeout: float = 3.0) -> bool:
 def create_wandb_logger(config: ml_collections.ConfigDict, tag: str):
     """Create a WandbLogger for the run, tagged with `tag`.
 
-    Returns the logger and the project directory (where checkpoints and the
-    config snapshot are saved). If `config.wandb_mode` is unset, the mode is
-    'online' when the WandB API is reachable, else 'offline'.
+    Args:
+        config: Training config. Without `wandb_mode`, the mode is
+            'online' when wandb is reachable, else 'offline'.
+        tag: Tag added to `config.tags`.
+
+    Returns:
+        The logger and the project directory.
     """
     workdir = Path(config.workdir)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -81,7 +76,19 @@ def create_wandb_logger(config: ml_collections.ConfigDict, tag: str):
 def get_checkpoint_path(
     config: ml_collections.ConfigDict, project_dir: Optional[Path] = None,
 ) -> Optional[str]:
-    """Resolve the checkpoint path to resume from, if any."""
+    """Resolve the checkpoint path to resume from, if any.
+
+    Args:
+        config: Training config, with an optional `checkpoint`.
+        project_dir: Run directory, for a relative `checkpoint`.
+
+    Returns:
+        The checkpoint path, or None.
+
+    Raises:
+        ValueError: If `checkpoint` is relative and `project_dir` is
+            None.
+    """
     if not config.get('checkpoint'):
         return None
 
@@ -97,7 +104,15 @@ def get_checkpoint_path(
 
 
 def create_base_callbacks(config: ml_collections.ConfigDict) -> list:
-    """Standard early-stopping / checkpointing / LR-monitor callbacks."""
+    """Early-stopping, checkpoint and LR-monitor callbacks.
+
+    Args:
+        config: Training config, with `patience` and an optional
+            `save_top_k`.
+
+    Returns:
+        List of callbacks.
+    """
     return [
         EarlyStopping(
             monitor='val/loss',
@@ -126,7 +141,11 @@ def create_base_callbacks(config: ml_collections.ConfigDict) -> list:
 
 
 def report_param_counts(model) -> None:
-    """Print total, trainable, and frozen parameter counts for a model."""
+    """Print total, trainable and frozen parameter counts.
+
+    Args:
+        model: A torch module.
+    """
     total = sum(p.numel() for p in model.parameters())
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"[Model] Total parameters: {total:,}")
@@ -141,27 +160,35 @@ def build_trainer(
     wandb_logger: WandbLogger,
     **trainer_kwargs,
 ) -> pl.Trainer:
-    """Construct the PyTorch Lightning Trainer."""
+    """Construct the PyTorch Lightning Trainer.
+
+    Args:
+        config: Training config.
+        project_dir: Default root directory of the trainer.
+        callbacks: Lightning callbacks.
+        wandb_logger: Logger from `create_wandb_logger`.
+        **trainer_kwargs: Extra `pl.Trainer` arguments.
+
+    Returns:
+        The trainer.
+
+    Raises:
+        ValueError: If `config.precision` is not '32-true' or
+            '16-mixed'.
+    """
     print(f"[Trainer] Max epochs: {config.num_epochs}, "
           f"Max steps: {config.num_steps}")
     print(f"[Trainer] Accelerator: {config.accelerator}")
 
-    # Numerical precision of the training step. '32-true' (default) is
-    # plain fp32. '16-mixed' runs matmuls in fp16 under autocast with a
-    # GradScaler; weights, optimizer state and the validation step stay
-    # fp32 (see NLE.validation_step). Measured on tara 2026-10-07: 1.35x at
-    # batch 16384, 1.6x at 32768, with a per-star log p error of 0.002
-    # nats (median) against fp32. 'bf16-mixed' is deliberately not
-    # offered: its 8-bit mantissa gives 0.03-0.5 nats per star on narrow
-    # velocity peaks (notes/nle_production_design.md, section 8).
+    # bf16 is not offered: its 8-bit mantissa is too coarse for narrow
+    # velocity peaks.
     precision = config.get('precision', '32-true')
     if precision not in ('32-true', '16-mixed'):
         raise ValueError(
             f"config.precision={precision!r}; use '32-true' or '16-mixed'")
     print(f"[Trainer] Precision: {precision}")
 
-    # TF32 matmuls ('high') bring no speed-up here (the step is launch-bound)
-    # and lose knot precision, so default to full fp32 matmuls.
+    # Full fp32 matmuls by default: TF32 loses spline-knot precision.
     torch.set_float32_matmul_precision(
         config.get('matmul_precision', 'highest'))
 
@@ -187,7 +214,17 @@ def fit(
     checkpoint_path: Optional[str],
     reset_optimizer: bool,
 ) -> None:
-    """Run `trainer.fit`, handling checkpoint resume and weights-only reset."""
+    """Run `trainer.fit`, resuming or loading weights only if asked.
+
+    Args:
+        trainer: Lightning trainer.
+        model: NLE to fit.
+        train_loader: Training dataloader.
+        val_loader: Validation dataloader.
+        checkpoint_path: Checkpoint to resume from, or None.
+        reset_optimizer: Load only the weights from `checkpoint_path`,
+            with a fresh optimizer state.
+    """
     if checkpoint_path and reset_optimizer:
         print("[Training] Loading model weights with fresh optimizer state")
         checkpoint = torch.load(
@@ -208,10 +245,12 @@ def save_config_snapshot(
     config: ml_collections.ConfigDict, snapshot_dir: Path,
     config_path: str = None,
 ) -> None:
-    """Write a JSON (and .py) config snapshot next to the checkpoints.
+    """Write a JSON (and .py) config snapshot to `snapshot_dir`.
 
-    Lets downstream consumers reconstruct the model / pre_transforms from
-    the checkpoint directory alone, without wandb.
+    Args:
+        config: Training config.
+        snapshot_dir: Directory to write into.
+        config_path: Config file to copy as `config_snapshot.py`.
     """
     snapshot_path = snapshot_dir / 'config_snapshot.json'
     with open(snapshot_path, 'w') as f:
@@ -223,16 +262,20 @@ def save_config_snapshot(
 
 
 def prepare_data(config: ml_collections.ConfigDict, norm_dict=None):
-    """Load data and build per-star train/val dataloaders.
+    """Load data and build the train/val dataloaders.
 
-    Returns (train_loader, val_loader, norm_dict). When `norm_dict` is given
-    (e.g. reused from a resumed checkpoint) it is passed through unchanged
-    instead of recomputing field stats from this call's training data.
+    Args:
+        config: Training config. With `data_on_device`, the dataset is
+            held in float32 on the accelerator and batched by indexing.
+        norm_dict: Normalization to use instead of computing one from
+            the data, or None.
 
-    With `config.data_on_device` the whole dataset is loaded shard-wise in
-    float32, moved to the accelerator and batched by indexing
-    (`datasets.prepare_device_dataloaders`); otherwise the original
-    DataLoader path is used.
+    Returns:
+        (train_loader, val_loader, norm_dict).
+
+    Raises:
+        ValueError: If `apply_rotation` is set without
+            `data_on_device`.
     """
     if config.pre_transforms.get('apply_rotation', False) and not config.get(
             'data_on_device', False):
@@ -245,8 +288,7 @@ def prepare_data(config: ml_collections.ConfigDict, norm_dict=None):
             init=config.get('init', 0),
             jscale_column=config.get('jscale_column', None),
             jscale_velocity_column=config.get('jscale_velocity_column', None))
-        # Lightning's accelerator name is not a torch device name:
-        # 'gpu' means CUDA here, 'mps' is Apple-silicon unified memory.
+        # Lightning accelerator name to torch device.
         device = {'gpu': 'cuda', 'mps': 'mps'}.get(
             config.accelerator, 'cpu')
         return datasets.prepare_device_dataloaders(
@@ -293,7 +335,17 @@ def prepare_data(config: ml_collections.ConfigDict, norm_dict=None):
 def create_model(
     config: ml_collections.ConfigDict, pre_transforms, norm_dict,
 ) -> NLE:
-    """Create the NLE model from the config."""
+    """Create the NLE model from the config.
+
+    Args:
+        config: Training config.
+        pre_transforms: Augmentation pipeline from
+            `build_transformation`.
+        norm_dict: Normalization dictionary.
+
+    Returns:
+        The untrained NLE.
+    """
     print("[Model] Creating NLE model...")
     context_embedding = config.model.get('context_embedding', None)
     if context_embedding is not None:
@@ -304,8 +356,6 @@ def create_model(
         condition_on_position=config.model.get('condition_on_position', False),
         condition_on_radius=config.model.get('condition_on_radius', False),
         condition_on_angle=config.model.get('condition_on_angle', False),
-        # Reason: a model trained without measurement noise has no sigma
-        # to condition on.
         condition_on_error=config.pre_transforms.get(
             'apply_uncertainty', True),
         flows_args=config.model.flows.to_dict(),

@@ -1,10 +1,9 @@
-"""Per-star NLE on the 8p_ZhaoPlumCOM_v4 dataset (gap test T2).
+"""NLE on 8p_ZhaoPlumCOM_v4, 20 shards (2M galaxies, ~200M stars).
 
-Models p(v_los | log10 R, theta, log r_star, sigma_v). Conditioning on
-the projected radius makes the per-star likelihood independent of any
-position-only selection function, so no selection augmentation is
-needed. 20 shards = 2M galaxies ~ 200M stars.
+Models p(v_los | log10 R, theta, log r_star, sigma_v).
 """
+
+import os
 
 from ml_collections import ConfigDict
 
@@ -14,7 +13,8 @@ def get_config():
     config.seed_data = 213189751
     config.seed_training = 792139710
 
-    config.data_root = '/home/tnguyen/scratch/projects/sbi_dsph/datasets'
+    config.data_root = os.path.expanduser(
+        '~/scratch/dsph/sims/training/datasets')
     config.data_name = '8p_ZhaoPlumCOM_v4'
     config.num_datasets = 20
     config.init = 0
@@ -26,8 +26,8 @@ def get_config():
     config.train_frac = 0.95
     config.num_workers = 0
 
-    config.workdir = ('/home/tnguyen/scratch/projects/sbi_dsph/'
-                      'trained_models/nle')
+    config.workdir = os.path.expanduser(
+        '~/scratch/dsph/models/trained_models/nle')
     config.wandb_project = 'nle_8p_ZhaoPlumCOM_v4'
     config.entity = 'sbi_dsph'
     config.name = None

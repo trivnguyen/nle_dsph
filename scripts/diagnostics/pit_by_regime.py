@@ -1,15 +1,15 @@
-"""Per-regime calibration of a per-star NLE on held-out simulated shards.
+"""Calibration of a velocity NLE on held-out shards, by regime.
 
-For every star of the held-out galaxies, at the TRUE theta: the per-star
-log p, and the probability integral transform PIT = Phi(z) of the flow's
-base coordinate. Binned by the galaxy's true sigma_los and by the assigned
-error. A calibrated density has PIT mean 0.5, std 0.2887 and 0.27% of
-|z| > 3 in every bin. The Gaussian column is the NLL of a Gaussian with the
-TRUE intrinsic dispersion convolved with the error -- the floor for any
-Gaussian-LOSVD model.
+For every star of the held-out galaxies, at the true theta: log p and
+PIT = Phi(z), with z the flow's base coordinate, binned by the galaxy's
+true sigma_los and by the assigned error. A calibrated density has PIT
+mean 0.5, std 1/sqrt(12) = 0.2887 and 0.27% of |z| > 3 in every bin.
+nll_gauss is the NLL of a Gaussian with the true intrinsic dispersion
+convolved with the error, the floor for any Gaussian-LOSVD model.
 
-    python diagnostics/pit_by_regime.py --run-dir <run dir> [--ckpt best]
-        [--shards 31 32] [--n-gal 40000] [--errors 0.3 1 3]
+    python diagnostics/pit_by_regime.py --run-dir <run dir> \
+        [--ckpt best] [--shards 31 32] [--n-gal 40000] \
+        [--errors 0.3 1 3]
 Writes <run dir>/pit_by_regime.csv and prints the table.
 """
 
@@ -28,11 +28,11 @@ from nle_dsph.transforms import StarBatch  # noqa: E402
 LABELS = ('dm_alpha', 'dm_beta', 'dm_gamma', 'dm_log_rdm', 'dm_log_rho0',
           'df_beta0', 'df_log_ra')
 DATA = Path(os.path.expanduser(
-    '~/scratch/projects/sbi_dsph/datasets/8p_ZhaoPlumCOM_v4'))
+    '~/scratch/dsph/sims/training/datasets/8p_ZhaoPlumCOM_v4'))
 
 
 def best_checkpoint(run_dir) -> str:
-    """Return the checkpoint with the lowest validation loss in its name.
+    """Checkpoint with the lowest validation loss in its file name.
 
     Args:
         run_dir: Run directory holding a `checkpoints/` folder.
@@ -53,9 +53,9 @@ def load_shard(i: int, n_gal: int) -> tuple:
         n_gal: Number of galaxies to read from the start of the shard.
 
     Returns:
-        Tuple `(pos, vel, theta, log_rstar, num_stars)`: per-star 3-D
-        positions and velocities, and per-galaxy labels, log10 r_half
-        [kpc] and star counts.
+        Tuple `(pos, vel, theta, log_rstar, num_stars)`: 3-D positions
+        and velocities of the stars, (S, 3), and per galaxy the labels
+        (n_gal, 7), log10 r_half [kpc] and star counts, (n_gal,).
     """
     with h5py.File(DATA / f'data.{i}.h5', 'r') as h:
         ptr = h['ptr'][:n_gal + 1]

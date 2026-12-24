@@ -1,10 +1,4 @@
-"""Model construction helpers (optimizer, scheduler, activation, MLP).
-
-Copied from the jgnn package to keep the NLE construction logic aligned
-with NPE. Accessors use dict-style `.get`/`[...]` so both plain dicts (e.g.
-from a notebook) and `ml_collections.ConfigDict` (from a training config)
-work unchanged.
-"""
+"""Model construction helpers: activation, MLP, optimizer, scheduler."""
 
 import math
 from functools import partial
@@ -14,10 +8,19 @@ import torch.nn as nn
 
 
 def get_activation(act, act_args=None, return_instance=True):
-    """Get an activation callable (class or instance).
+    """Get an activation by name, as a class or an instance.
 
-    If `return_instance` is False, returns the class (or a partial binding
-    `act_args`) — zuko needs a class, while torch modules want an instance.
+    Args:
+        act: Activation name, e.g. 'relu' or 'leaky_relu'.
+        act_args: Optional keyword arguments of the activation.
+        return_instance: If False, return the class (or a partial
+            binding `act_args`).
+
+    Returns:
+        The activation instance, or its class.
+
+    Raises:
+        ValueError: If `act` is unknown.
     """
     key = act.lower().replace('-', '').replace('_', '')
     mapping = {
@@ -44,20 +47,13 @@ def get_activation(act, act_args=None, return_instance=True):
 class MLP(nn.Module):
     """MLP with optional batch normalization and dropout.
 
-    Parameters
-    ----------
-    input_size : int
-        Size of the input features
-    output_size : int
-        Size of the output features
-    hidden_sizes : list of int
-        Sizes of hidden layers
-    act : nn.Module
-        Activation instance, e.g. nn.ReLU()
-    batch_norm : bool
-        Whether to use batch normalization
-    dropout : float
-        Dropout probability
+    Args:
+        input_size: Number of input features.
+        output_size: Number of output features.
+        hidden_sizes: Sizes of the hidden layers.
+        act: Activation instance, e.g. `nn.ReLU()`.
+        batch_norm: Whether to use batch normalization.
+        dropout: Dropout probability.
     """
 
     def __init__(
@@ -92,22 +88,14 @@ class MLP(nn.Module):
 class WarmUpCosineAnnealingLR(torch.optim.lr_scheduler.LambdaLR):
     """Cosine annealing learning rate scheduler with warmup.
 
-    Parameters
-    ----------
-    optimizer : torch.optim.Optimizer
-        Wrapped optimizer
-    decay_steps : int
-        Initial number of steps for the first cosine cycle (T_0)
-    warmup_steps : int
-        Number of warmup steps at the beginning
-    eta_min : float, default=0
-        Minimum learning rate multiplier
-    last_epoch : int, default=-1
-        The index of last epoch
-    restart : bool, default=False
-        Whether to restart the cosine annealing after decay_steps
-    T_mult : float, default=1
-        Multiplicative factor for increasing cycle length after each restart.
+    Args:
+        optimizer: Wrapped optimizer.
+        decay_steps: Steps in the first cosine cycle (T_0).
+        warmup_steps: Linear warmup steps at the start of each cycle.
+        eta_min: Minimum learning rate multiplier.
+        last_epoch: Index of the last epoch.
+        restart: Whether to restart the cosine after `decay_steps`.
+        T_mult: Cycle-length multiplier after each restart.
     """
 
     def __init__(self, optimizer, decay_steps, warmup_steps, eta_min=0,
@@ -139,6 +127,14 @@ class WarmUpCosineAnnealingLR(torch.optim.lr_scheduler.LambdaLR):
             cycle_idx += 1
 
     def lr_lambda(self, step):
+        """Learning rate multiplier at `step`.
+
+        Args:
+            step: Scheduler step.
+
+        Returns:
+            Multiplier of the base learning rate.
+        """
         if not self.restart and step >= self.decay_steps:
             step_in_cycle = self.decay_steps
             cycle_length = self.decay_steps
@@ -156,19 +152,20 @@ class WarmUpCosineAnnealingLR(torch.optim.lr_scheduler.LambdaLR):
 def configure_optimizers(parameters, optimizer_args, scheduler_args=None):
     """Configure optimizer and (optional) LR scheduler for Lightning.
 
-    Parameters
-    ----------
-    parameters : iterable
-        Model parameters to optimize.
-    optimizer_args : Mapping
-        Optimizer config; keys 'name' (Adam/AdamW), 'lr', 'weight_decay'.
-    scheduler_args : Mapping, optional
-        Scheduler config; 'name' selects the scheduler, remaining keys are
-        scheduler-specific. If 'name' is None/absent, no scheduler is used.
+    Args:
+        parameters: Model parameters to optimize.
+        optimizer_args: Optimizer config (dict or ConfigDict) with
+            keys 'name' (Adam or AdamW), 'lr' and 'weight_decay'.
+        scheduler_args: Scheduler config (dict or ConfigDict). 'name'
+            selects the scheduler (None for no scheduler), the other
+            keys are scheduler-specific.
 
-    Returns
-    -------
-    Optimizer, or dict with 'optimizer' and 'lr_scheduler'.
+    Returns:
+        The optimizer, or a dict with 'optimizer' and 'lr_scheduler'.
+
+    Raises:
+        NotImplementedError: If the optimizer or scheduler name is
+            unknown.
     """
     optimizer_args = optimizer_args or {}
     scheduler_args = scheduler_args or {}

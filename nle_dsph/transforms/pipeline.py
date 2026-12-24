@@ -1,4 +1,4 @@
-"""Compose the per-star NLE observation pipeline and measure field stats."""
+"""Build the observation pipeline and measure normalization stats."""
 
 import torch
 
@@ -9,7 +9,11 @@ from .uncertainty import UncertaintySampler
 
 
 class Compose:
-    """Chain transforms, threading a StarBatch through each in order."""
+    """Apply transforms to a StarBatch in order.
+
+    Args:
+        transforms: List of callables mapping StarBatch to StarBatch.
+    """
 
     def __init__(self, transforms: list):
         self.transforms = transforms
@@ -29,20 +33,24 @@ def build_transformation(
     rotation_args: dict = None,
 ) -> Compose:
     """
-    Build the observation pipeline (rotation + projection + uncertainty).
+    Build the observation pipeline: rotation, projection, uncertainty.
 
-    This is the stochastic, per-batch augmentation the NLE model applies in
-    `_prepare_batch` during training. It produces physical fields only;
-    normalization and the modeled-vs-conditioned split happen in the model.
+    Args:
+        apply_projection: Add `RandomProjection`.
+        projection_args: kwargs of `RandomProjection`.
+        apply_uncertainty: Add `UncertaintySampler`.
+        uncertainty_args: kwargs of `UncertaintySampler`, a dict or a
+            list of dicts, one per perturbed velocity component.
+        apply_rotation: Prepend `AddRotation`.
+        rotation_args: kwargs of `AddRotation`.
 
-    `uncertainty_args` accepts either a single dict or a list of dicts to
-    chain multiple `UncertaintySampler` transforms, each perturbing its own
-    velocity component (`vel_idx`) with its own `distribution_type` and
-    parameters (e.g. one for v_los and one per proper-motion component).
+    Returns:
+        Compose of the transforms, in the order above.
 
-    `apply_rotation` prepends `AddRotation` (rotation by v_phi reflection
-    and a random inclination; appends three labels to theta). It fixes
-    the observer frame, so the projection must use `axis=2`.
+    Raises:
+        ValueError: If `apply_rotation` is set without a projection
+            along axis 2, or `apply_uncertainty` without
+            `uncertainty_args`.
     """
     transforms = []
 
@@ -63,8 +71,6 @@ def build_transformation(
             raise ValueError(
                 '`uncertainty_args` must be provided when '
                 '`apply_uncertainty` is True.')
-        # a single mapping (dict/ConfigDict) or a list of them, one per
-        # perturbed velocity component
         if not isinstance(uncertainty_args, (list, tuple)):
             uncertainty_args = [uncertainty_args]
         for args in uncertainty_args:
@@ -77,46 +83,35 @@ def compute_field_norm(
     batch: StarBatch, batch_size: int = 4096, max_stars: int = None,
     seed: int = 0, **pre_transform_kwargs
 ) -> dict:
-    """Measure per-field normalization stats for the NLE model.
+    """Measure the loc/scale normalization of each StarBatch field.
 
-    Streams `batch` through the observation pipeline built from
-    `pre_transform_kwargs` (projection + uncertainty), chunk by chunk, then
-    computes per-component location/scale for `pos`, `vel`, and `vel_error`.
-    `theta` stats come from its midrange/half-range (mapped to ~[-1, 1]).
-    Scales are floored at a small epsilon so unperturbed components (zero
-    variance) don't divide by zero.
+    Each field is mapped to ~[-1, 1]: loc is the midrange and scale the
+    half-range of each component, floored at 1e-6. pos, vel and
+    vel_error are measured after the observation pipeline, theta and
+    cond on the input.
 
     Args:
-        batch: Raw StarBatch with `pos`/`vel` (and `theta`) set.
-        batch_size: Number of stars per streaming chunk.
+        batch: Raw StarBatch with `pos`, `vel` and `theta` set. theta
+            and cond may be given per galaxy.
+        batch_size: Stars per streaming chunk.
         max_stars: Measure the pos/vel/vel_error stats on at most this
-            many stars, drawn uniformly at random. Those stats are
-            approximate however many stars go in -- the pipeline draws
-            a fresh projection and fresh noise on every call, so no
-            finite sample pins them down -- while the cost is not:
-            every training star is pushed through the pipeline for
-            numbers a few million already resolve. `theta` and `cond`
-            are unaffected and stay exact; they are min/max over an
-            existing per-galaxy tensor and allocate nothing.
-        seed: Draws the subsample, so a rerun measures the same stats.
-        **pre_transform_kwargs: Same kwargs as `build_transformation`.
+            many randomly drawn stars. theta and cond stay exact.
+        seed: Seed of that subsample.
+        **pre_transform_kwargs: kwargs of `build_transformation`.
 
     Returns:
-        Dict with `<field>_loc`/`<field>_scale` lists for pos, vel,
-        vel_error, theta, and cond (cond only if `batch.cond` is set).
+        Dict of `<field>_loc` and `<field>_scale` lists for pos, vel,
+        vel_error, theta and cond (if `batch.cond` is set). theta
+        includes the labels appended by the transforms.
     """
     pipeline = build_transformation(**pre_transform_kwargs)
 
-    # Running per-component min/max over the transformed chunks. Exactly the
-    # min/max of the concatenation, without holding every chunk in memory
-    # (for 530M stars the concatenation alone was 17 GB of scratch).
+    # running per-component min/max over the transformed chunks
     pos_source, vel_source = batch.pos, batch.vel
     jscale_source = batch.log_jscale       # per star, like pos/vel
     n = pos_source.shape[0]
     if max_stars is not None and n > max_stars:
-        # Reason: with replacement, so the draw stays O(max_stars) -- a
-        # randperm over 530M rows would itself allocate 4 GB. At these
-        # ratios repeats are rare and move no min or max.
+        # with replacement: O(max_stars) memory, unlike a randperm of n
         generator = torch.Generator().manual_seed(seed)
         rows = torch.randint(n, (max_stars,), generator=generator)
         rows = rows.sort().values          # sorted: one ordered gather
@@ -149,17 +144,12 @@ def compute_field_norm(
 
     _floor = lambda scale: scale.clamp_min(1e-6)  # avoid divide-by-zero
 
-    # normalized to ~[-1, 1] via midrange/half-range. pos/vel/vel_error
-    # are measured AFTER the pipeline (projected, noisy), since that is
-    # what the model sees; theta/cond are per-galaxy and untouched by it
-    # (their min/max are the same whether given per star or per galaxy).
     for name in ('theta', 'cond'):
         field = getattr(batch, name, None)
         if field is not None:
             _update(name, field)
 
-    # labels appended by a transform (AddRotation) are not in the stored
-    # theta; their prior range gives the same midrange/half-range
+    # labels appended by a transform: use their prior range
     for transform in pipeline.transforms:
         extra_min = getattr(transform, 'theta_min', None)
         if extra_min is None or 'theta' not in lo:

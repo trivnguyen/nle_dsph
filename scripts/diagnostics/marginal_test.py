@@ -5,27 +5,22 @@ For a star with only v_los measured, the 3-D model gives
     p(v_los | ctx) = Int p(v_los, v_x, v_y | ctx) dv_x dv_y,
 and for a star with only (v_x, v_y),
     p(v_x, v_y | ctx) = Int p(v_los, v_x, v_y | ctx) dv_los.
-If the single-component models (`los`, `pm`) and the 3-D model (`v3d`)
-are all exact, these marginals equal the single-component densities and
-the two galaxy likelihoods on mixed data coincide. The integrals are
-trapezoid quadrature on +-`--half-range` times the star's expected
-velocity scale sqrt(sigma_true^2 + sigma_miss^2); `sigma_miss` is the
-error assigned to the missing component, which the marginal must not
-depend on (checked by `--sigma-miss-alt`).
+For exact models these equal the `los` and `pm` densities.
 
-Stage 1 (`--per-star`): on held-out stars at the true theta, the
-difference log p_model - log p_marginal per star and per galaxy, by
-sigma_true bin, for the los and pm cases, at two grid sizes and two
-sigma_miss values.
-Stage 2 (default): for `--n-gal` galaxies, emcee posteriors under three
-likelihoods on the same mixed data (v_los on a random half, (v_x, v_y)
-on the other half): `mixed` (los + pm models), `marg` (v3d with the
-missing components integrated out), and `v3d_all` (every star with all
-three components, the information ceiling). Chains are saved for corner
-plots; the per-galaxy table matches coverage_test's.
+Stage 1 (`--per-star`): log p_model - log p_marginal at the true theta,
+per star and summed per galaxy, by sigma_true bin, for two grid sizes
+and two values of `sigma_miss`, the error assigned to the missing
+component.
+Stage 2 (default): emcee posteriors for `--n-gal` galaxies under three
+likelihoods on the same data (v_los on a random half of the stars,
+(v_x, v_y) on the other half): `mixed` (los + pm models), `marg` (v3d
+with the missing components integrated out) and `v3d_all` (all three
+components for every star).
 
-    python diagnostics/marginal_test.py --los <run> --pm <run> --v3d <run> --per-star
-    python diagnostics/marginal_test.py --los <run> --pm <run> --v3d <run> --n-gal 20
+    python diagnostics/marginal_test.py --los <run> --pm <run> \
+        --v3d <run> --per-star
+    python diagnostics/marginal_test.py --los <run> --pm <run> \
+        --v3d <run> --n-gal 20
 """
 
 import argparse
@@ -48,7 +43,8 @@ from scripts.diagnostics.pit_by_regime import (  # noqa: E402
 )
 
 PMIN, PMAX = PRIOR_MIN[:7], PRIOR_MAX[:7]
-OUT = Path(os.path.expanduser('~/scratch/projects/nle_dsph/marginal'))
+OUT = Path(os.path.expanduser(
+    '~/scratch/dsph/archive_v4/nle_dsph_validation/marginal'))
 
 
 def _trap_logw(n, device):
@@ -59,22 +55,22 @@ def _trap_logw(n, device):
 
 
 def log_prob_rows(model, R, vel, err, theta, lrs):
-    """Per-row log p for aligned (rows, k) velocity/error tensors."""
+    """log p per (km/s)^k for row-aligned (rows, k) vel and err."""
     n = R.shape[0]
     pos = torch.zeros((n, 2), device=R.device)
     pos[:, 0] = R
     b = StarBatch(pos=pos, vel=vel, vel_error=err, theta=theta,
                   cond=torch.full((n, 1), lrs, device=R.device))
-    # Reason: log_prob is per normalised velocity unit; convert to per
-    # (km/s)^k so densities of models with different k and vel_scale
-    # can be compared and integrated in physical units.
     lp = model.log_prob(b) - torch.log(model.vel_scale).sum()
     return torch.where(torch.isfinite(lp), lp, torch.full_like(lp, -1e30))
 
 
 def marginal_los(v3d, R, v_los, err_los, scale, sigma_miss, theta, lrs,
                  n_grid, half_range):
-    """log Int p_v3d(v_los, v_x, v_y) dv_x dv_y per star, theta per star."""
+    """log Int p_v3d(v_los, v_x, v_y) dv_x dv_y, one theta per star.
+
+    Trapezoid rule on +-half_range * sqrt(scale^2 + sigma_miss^2).
+    """
     dev = R.device
     n = R.shape[0]
     t = torch.linspace(-1, 1, n_grid, device=dev)
@@ -98,7 +94,10 @@ def marginal_los(v3d, R, v_los, err_los, scale, sigma_miss, theta, lrs,
 
 def marginal_pm(v3d, R, v_pm, err_pm, scale, sigma_miss, theta, lrs,
                 n_grid, half_range):
-    """log Int p_v3d(v_los, v_x, v_y) dv_los per star."""
+    """log Int p_v3d(v_los, v_x, v_y) dv_los, one theta per star.
+
+    Trapezoid rule on +-half_range * sqrt(scale^2 + sigma_miss^2).
+    """
     dev = R.device
     n = R.shape[0]
     t = torch.linspace(-1, 1, n_grid, device=dev)
@@ -138,8 +137,8 @@ def per_star(a, models, dev):
     rows = []
     with torch.no_grad():
         ref_los = log_prob_rows(models['los'], R, v_los[:, None], e_los[:, None],
-                                theta, float(lrs[0]))  # lrs per galaxy below
-        # lrs differs per galaxy: recompute per-galaxy in chunks
+                                theta, float(lrs[0]))
+        # lrs differs per galaxy, so evaluate one galaxy at a time.
         def per_gal(fn):
             out = torch.empty(len(gid), device=dev)
             for g in range(G):

@@ -1,16 +1,4 @@
-"""Analytic Zhao (generalized NFW) density profile, in numpy.
-
-Pure functions of a label vector -- no torch, no trained model, no
-external Jeans solver -- so they can be imported anywhere and tested
-without data.
-
-Two radius conventions appear in this project and the functions say
-which they take. `theta` rows carry `dm_log_rdm` in units of the
-stellar half-light radius, as the simulations are parameterized;
-`zhao_logrho` and `zhao_slope` instead want it already converted to
-kpc, because that is what the diagnostics plot against. `log_rho_150`
-does the conversion itself from `log_rstar`.
-"""
+"""Analytic Zhao (generalized NFW) density profile."""
 
 import numpy as np
 
@@ -62,17 +50,13 @@ def zhao_slope(theta, r_kpc):
 def log_rho_150(theta, log_rstar):
     """log10 of the Zhao density at 150 pc, Msun kpc^-3.
 
-    The summary statistic the dwarf posteriors are compared on: the
-    dark-matter density at a radius where the kinematics constrain it,
-    rather than an extrapolated central value.
-
     Args:
         theta: (n_samples, >=5) array in label space, whose first five
             columns are alpha, beta, gamma, `dm_log_rdm` (log10 of the
             scale radius in units of the half-light radius) and
             `dm_log_rho0`.
-        log_rstar: log10 of the half-light radius in kpc, used to put
-            `dm_log_rdm` into kpc.
+        log_rstar: log10 of the half-light radius in kpc, scalar or
+            (n_samples,).
 
     Returns:
         (n_samples,) array of log10 rho(150 pc).

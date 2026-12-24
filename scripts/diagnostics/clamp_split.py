@@ -1,21 +1,12 @@
-"""Does the BvH clamp explain its unconverged validation loss?
+"""NLL and calibration of the BvH model, split by clamped fraction.
 
-The ktwin sampler behind `10p_ZhaoPlumJeansBVH_ktwin` clamps the
-kurtosis when a galaxy's fourth moment leaves the range it can sample,
-and records the fraction of stars affected as `frac_clamped`. Where the
-clamp is active the velocities are not draws from the distribution
-function the labels specify, so the map from theta to the velocity
-density has a discontinuity - something a flow chases without settling.
-That is the hypothesis for the 0.038-nat scatter this run's validation
-loss shows after step 334k, against 0.007 for the ABG run.
+Splits held-out shards of `10p_ZhaoPlumJeansBVH_ktwin` by
+`frac_clamped`, the fraction of a galaxy's stars whose kurtosis the
+sampler clamped, and reports per bin the NLL per star and the PIT
+calibration at the true labels.
 
-This splits a held-out shard by `frac_clamped` and reports, per bin,
-the per-star NLL and the calibration of the model at the true labels.
-A clamp-driven failure looks like: clean galaxies calibrated and tight,
-clamped ones mis-calibrated, and the gap growing with the clamped
-fraction. A uniformly poor table would mean something else is wrong.
-
-    python diagnostics/clamp_split.py --run-dir <run dir> [--shards 22 23]
+    python diagnostics/clamp_split.py --run-dir <run dir> \
+        [--shards 22 23]
 """
 
 import argparse
@@ -35,7 +26,7 @@ from nle_dsph.transforms import StarBatch  # noqa: E402
 from scripts.diagnostics.pit_by_regime import best_checkpoint  # noqa: E402
 
 DATA = Path(os.path.expanduser(
-    '~/scratch/projects/sbi_dsph/datasets/10p_ZhaoPlumJeansBVH_ktwin'))
+    '~/scratch/dsph/sims/training/datasets/10p_ZhaoPlumJeansBVH_ktwin'))
 LABELS = ('dm_alpha', 'dm_beta', 'dm_gamma', 'dm_log_rdm', 'dm_log_rho0',
           'df_betasym0', 'df_betasyminf', 'df_log_r0', 'df_n_aniso')
 EDGES = (-1e-9, 1e-9, 0.05, 0.2, 0.5, 1.0001)
@@ -100,9 +91,7 @@ def main() -> None:
                 z.append(dist.transform(target).cpu().squeeze(1))
         lp, z = torch.cat(lp), torch.cat(z)
         pit = 0.5 * (1 + torch.erf(z / math.sqrt(2)))
-        # A Gaussian at the galaxy's true dispersion: the floor any
-        # Gaussian-LOSVD model could reach, so the columns stay
-        # comparable between bins of different dispersion.
+        # Gaussian LOSVD at the true dispersion, as a reference NLL.
         s2 = (sigma[gid] ** 2 + err ** 2) / scale ** 2
         lp_gauss = (-0.5 * torch.log(2 * math.pi * s2)
                     - 0.5 * (v / scale) ** 2 / s2)

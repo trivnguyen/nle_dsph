@@ -1,11 +1,4 @@
-"""HDF5 I/O and per-star dataloaders for NLE.
-
-Each training example is a single star: the model learns the likelihood
-p(x | theta), where theta is the star's host-galaxy parameters. Stars are
-kept flat (no per-galaxy grouping) except when splitting train/val, where
-all stars of a galaxy are forced into the same set so the two never share a
-galaxy.
-"""
+"""HDF5 I/O and star dataloaders for NLE."""
 
 import os
 import warnings
@@ -24,19 +17,18 @@ from nle_dsph.transforms import (
 def read_graph_dataset(path, features_list=None, concat=False, to_array=True):
     """Read a graph dataset from an HDF5 file.
 
-    Parameters
-    ----------
-    path          : str   path to the HDF5 file
-    features_list : list  features to read; reads all if empty / None
-    concat        : bool  if True, concatenate all node features into one array
-    to_array      : bool  if True (and not concat), wrap node-feature lists in
-                          a numpy object array
+    Args:
+        path: Path to the HDF5 file.
+        features_list: Features to read. All if empty or None.
+        concat: Keep each node feature as one flat array instead of
+            splitting it by galaxy.
+        to_array: If not `concat`, wrap the node-feature lists in a
+            numpy object array.
 
-    Returns
-    -------
-    node_features  : dict
-    graph_features : dict
-    headers        : dict
+    Returns:
+        node_features: Dict of star features.
+        graph_features: Dict of galaxy features.
+        headers: Dict of the file attributes.
     """
     if features_list is None:
         features_list = []
@@ -77,7 +69,23 @@ def read_datasets(
     root, name, num_datasets=100, init=0, is_directory=True, concat=True,
     ext='.h5',
 ):
-    """Read and concatenate multiple HDF5 dataset files."""
+    """Read and concatenate HDF5 dataset shards.
+
+    Args:
+        root: Parent directory.
+        name: Dataset name. With `is_directory`, the shards are
+            `root/name/data.{i}{ext}`, else the file is
+            `root/name{ext}`.
+        num_datasets: Number of shards to read.
+        init: Index of the first shard.
+        is_directory: Read shards from a directory.
+        concat: Passed to `read_graph_dataset`.
+        ext: File extension.
+
+    Returns:
+        node_feats: Dict of star features.
+        graph_feats: Dict of galaxy features.
+    """
     if ext[0] != '.':
         ext = '.' + ext
 
@@ -111,12 +119,15 @@ def read_datasets(
     return node_feats, graph_feats
 
 
-# ---------------------------------------------------------------------------
-# Per-star tensor assembly
-# ---------------------------------------------------------------------------
-
 class StarDataset(Dataset):
-    """Flat per-star dataset yielding (pos, vel, theta[, cond]) per star."""
+    """Dataset of stars yielding (pos, vel, theta[, cond]).
+
+    Args:
+        pos: (N, 3) positions.
+        vel: (N, 3) velocities.
+        theta: (N, n_params) host-galaxy parameters.
+        cond: (N, n_cond) conditioning variables, or None.
+    """
 
     def __init__(self, pos: torch.Tensor, vel: torch.Tensor,
                  theta: torch.Tensor, cond: torch.Tensor = None):
@@ -135,13 +146,13 @@ class StarDataset(Dataset):
 
 
 def collate_star_batch(samples) -> StarBatch:
-    """Stack per-star samples into a raw StarBatch (pos/vel/theta[/cond]).
+    """Stack (pos, vel, theta[, cond]) samples into a raw StarBatch.
 
-    The plain-tensor analog of PyG's automatic `Batch.from_data_list`: it
-    only packages the batch. The observation pipeline (projection,
-    uncertainty) and normalization are applied later by the model, so a
-    single per-batch random projection still covers the whole mixed-galaxy
-    batch (the accepted fast approximation).
+    Args:
+        samples: List of `StarDataset` items.
+
+    Returns:
+        StarBatch with pos, vel, theta and cond set.
     """
     pos = torch.stack([s[0] for s in samples])
     vel = torch.stack([s[1] for s in samples])
@@ -152,7 +163,7 @@ def collate_star_batch(samples) -> StarBatch:
 
 
 def _broadcast_graph_features(graph_feats, keys, num_stars):
-    """Broadcast per-galaxy features `keys` to per-star rows."""
+    """Repeat the galaxy features `keys` for each star."""
     per_galaxy = np.column_stack(
         [graph_feats[k][:len(num_stars)] for k in keys])
     return torch.tensor(
@@ -161,12 +172,12 @@ def _broadcast_graph_features(graph_feats, keys, num_stars):
 
 def _build_star_tensors(node_feats, graph_feats, labels, cond_labels=None,
                         max_graphs=None):
-    """Assemble flat per-star pos/vel/theta[/cond] tensors.
+    """Assemble star tensors pos, vel, theta and cond.
 
-    Each galaxy's `labels` (theta, inferred) and `cond_labels` (measured
-    conditioning, e.g. the half-light radius) are broadcast to its stars.
-    Returns the tensors plus the per-galaxy `num_stars` counts (needed for
-    the galaxy-level split). `cond` is None when `cond_labels` is empty.
+    theta holds the galaxy's `labels`, cond its `cond_labels` (e.g.
+    the half-light radius), repeated for each star. Returns (pos, vel,
+    theta, cond, num_stars), with cond None when `cond_labels` is
+    empty.
     """
     num_stars = np.asarray(graph_feats['num_stars'])
     if max_graphs is not None:
@@ -183,11 +194,7 @@ def _build_star_tensors(node_feats, graph_feats, labels, cond_labels=None,
 
 
 def _split_by_galaxy(num_stars, train_frac, seed):
-    """Split stars into train/val so no galaxy spans both sets.
-
-    Galaxies (not stars) are permuted and partitioned; the split is then
-    expanded to a per-star boolean mask via each star's galaxy id.
-    """
+    """Train/val star masks such that no galaxy spans both sets."""
     rng = np.random.default_rng(seed)
     num_galaxies = len(num_stars)
     perm = rng.permutation(num_galaxies)
@@ -201,27 +208,13 @@ def _split_by_galaxy(num_stars, train_frac, seed):
     return train_mask, ~train_mask
 
 
-# ---------------------------------------------------------------------------
-# Normalization
-# ---------------------------------------------------------------------------
-
 def _compute_norm(pos, vel, theta, cond, pre_transform_kwargs,
                   norm_max_stars=None, seed=0):
-    """Compute per-field normalization stats from training stars.
-
-    Delegates to `transforms.compute_field_norm`, which streams the stars
-    through the observation pipeline (projection + uncertainty) and measures
-    per-component location/scale for pos, vel, vel_error, theta, and cond.
-    The NLE model consumes this dict and applies the normalization itself.
-    """
+    """Normalization stats of these stars, see `compute_field_norm`."""
     return compute_field_norm(
         StarBatch(pos=pos, vel=vel, theta=theta, cond=cond),
         max_stars=norm_max_stars, seed=seed, **pre_transform_kwargs)
 
-
-# ---------------------------------------------------------------------------
-# Dataloaders
-# ---------------------------------------------------------------------------
 
 def _mask(t, m):
     """Row-select a tensor by a boolean mask, passing None through."""
@@ -234,18 +227,29 @@ def prepare_dataloaders(
     norm_dict=None, seed=0, pre_transform_kwargs=None,
     norm_max_stars=None
 ):
-    """Prepare per-star train/val dataloaders from Cartesian phase space.
+    """Train/val dataloaders of stars, split by galaxy.
 
-    Stars are split by galaxy (`_split_by_galaxy`) so train and val never
-    share a galaxy. Loaders yield fully raw physical StarBatches (raw 3-D
-    pos/vel, physical theta/cond, no vel_error yet); the NLE model applies
-    the observation pipeline (projection + uncertainty) and all
-    normalization. `cond_labels` are the measured conditioning variables
-    (e.g. the half-light radius), kept separate from the inferred `labels`.
-    `pre_transform_kwargs` are the same kwargs passed to
-    `transforms.build_transformation`; they're only needed when `norm_dict`
-    isn't supplied, since the field stats are measured by streaming the
-    training stars through that pipeline.
+    Args:
+        node_feats: Star features from `read_datasets`.
+        graph_feats: Galaxy features from `read_datasets`.
+        labels: Galaxy features inferred as theta.
+        cond_labels: Measured galaxy features used as conditioning,
+            e.g. the half-light radius.
+        train_frac: Fraction of galaxies in the training set.
+        train_batch_size: Training batch size.
+        eval_batch_size: Validation batch size.
+        num_workers: DataLoader workers.
+        norm_dict: Normalization stats. Measured on the training stars
+            if None.
+        seed: Seed of the split and of the normalization subsample.
+        pre_transform_kwargs: kwargs of `build_transformation`, used
+            only to measure `norm_dict`.
+        norm_max_stars: See `compute_field_norm`.
+
+    Returns:
+        train_loader: DataLoader of raw training StarBatches.
+        val_loader: DataLoader of raw validation StarBatches.
+        norm_dict: Normalization stats.
     """
     pre_transform_kwargs = pre_transform_kwargs or {}
 
@@ -275,7 +279,25 @@ def prepare_test_dataloader(
     node_feats, graph_feats, labels, cond_labels=None, batch_size=1024,
     num_workers=1, norm_dict=None, max_graphs=None, pre_transform_kwargs=None
 ):
-    """Prepare a per-star test dataloader from Cartesian phase space."""
+    """Test dataloader of stars.
+
+    Args:
+        node_feats: Star features from `read_datasets`.
+        graph_feats: Galaxy features from `read_datasets`.
+        labels: Galaxy features inferred as theta.
+        cond_labels: Galaxy features used as conditioning.
+        batch_size: Batch size.
+        num_workers: DataLoader workers.
+        norm_dict: Normalization stats. Measured on these stars if
+            None.
+        max_graphs: Use only the first `max_graphs` galaxies.
+        pre_transform_kwargs: kwargs of `build_transformation`, used
+            only to measure `norm_dict`.
+
+    Returns:
+        loader: DataLoader of the stars, in order.
+        norm_dict: Normalization stats.
+    """
     pre_transform_kwargs = pre_transform_kwargs or {}
 
     pos, vel, theta, cond, _ = _build_star_tensors(
@@ -292,25 +314,12 @@ def prepare_test_dataloader(
     return loader, norm_dict
 
 
-# ---------------------------------------------------------------------------
-# Device-resident data path (tara, single GPU with unified memory)
-# ---------------------------------------------------------------------------
-#
-# Same statistics as the DataLoader path above -- per-galaxy train/val split,
-# one random permutation of the training stars per epoch, consecutive
-# batches, theta/cond broadcast per star -- but the broadcast happens by
-# indexing a per-galaxy table through a galaxy id, the tensors live on the
-# training device, and a batch is one gather instead of `batch_size` Python
-# calls. Measured 2026-10-07: 0.4 ms vs 17 ms per 4096-star batch.
-
-
 def _shard_log_jscale(vel: np.ndarray, num_stars: np.ndarray,
                       log_rhalf_kpc: np.ndarray) -> np.ndarray:
-    """log10(R_h * sigma_3D) per galaxy of one shard, kpc km/s.
+    """log10(R_h sigma_3D) [kpc km/s] of each galaxy in one shard.
 
-    sigma_3D is the root-sum-square of the three per-component variances
-    (ddof = 0) of the galaxy's stored stars, the same statistic as the
-    simulators' `component_rss` acceptance cut.
+    sigma_3D is the root-sum-square of the three velocity dispersions
+    (ddof = 0) of the galaxy's stars.
     """
     starts = np.concatenate([[0], np.cumsum(num_stars)[:-1]])
     counts = num_stars[:, None].astype(np.float64)
@@ -324,21 +333,27 @@ def _shard_log_jscale(vel: np.ndarray, num_stars: np.ndarray,
 def read_datasets_f32(root, name, num_datasets, labels, cond_labels=None,
                       init=0, ext='.h5', jscale_column=None,
                       jscale_velocity_column=None):
-    """Shard-wise float32 reader for the device path.
+    """Read shards into preallocated float32 tensors.
 
-    Reads each shard once, casts to float32 immediately (the HDF5 files are
-    float64) and writes into preallocated tensors, so the peak memory is the
-    final footprint rather than two float64 copies of everything. Returns
-    per-star `pos`/`vel` and per-galaxy `theta`/`cond`/`num_stars`.
+    Args:
+        root: Parent directory of the dataset.
+        name: Dataset name. Shards are `root/name/data.{i}{ext}`.
+        num_datasets: Number of shards to read.
+        labels: Galaxy features inferred as theta.
+        cond_labels: Galaxy features used as conditioning.
+        init: Index of the first shard.
+        ext: File extension.
+        jscale_column: Column of log10 R_h [kpc], e.g.
+            'stellar_log_rhalf_kpc'. If set, also return log_jscale =
+            log10(R_h V) [kpc km/s].
+        jscale_velocity_column: Column of log10 V [km/s], e.g.
+            'dm_log_vcirc_rhalf_kms'. If None, V is the sigma_3D of
+            the galaxy's stars.
 
-    With `jscale_column` (the HDF5 column holding log10 R_h in kpc, e.g.
-    'stellar_log_rhalf_kpc'; 'stellar_log_rstar_kpc' for a Plummer
-    tracer), it also returns per-galaxy `log_jscale` = log10(R_h * V),
-    the angular-momentum unit of `AddRotation`. V is the stored column
-    `jscale_velocity_column` (log10 km/s, e.g. the halo circular velocity
-    at R_h, 'dm_log_vcirc_rhalf_kms', a noiseless function of theta) or,
-    without it, sigma_3D of the galaxy's stored stars (~100 stars give
-    ~4% scatter).
+    Returns:
+        Dict with `pos`, `vel` (S, 3), `theta` (G, n_labels), `cond`
+        (G, n_cond) or None, `num_stars` (G,) and `log_jscale` (G, 1)
+        or None, for S stars in G galaxies.
     """
     if ext[0] != '.':
         ext = '.' + ext
@@ -375,8 +390,6 @@ def read_datasets_f32(root, name, num_datasets, labels, cond_labels=None,
     s = g = 0
     for path, n, ng in zip(tqdm(paths), n_stars, n_gal):
         with h5py.File(path, 'r') as f:
-            # Reason: the original path takes the first num_stars.sum() rows
-            # of pos/vel; identical here, shard by shard.
             pos[s:s + n] = torch.from_numpy(f['pos'][:n].astype(np.float32))
             vel_shard = f['vel'][:n]
             vel[s:s + n] = torch.from_numpy(vel_shard.astype(np.float32))
@@ -403,11 +416,18 @@ def read_datasets_f32(root, name, num_datasets, labels, cond_labels=None,
 
 
 class DeviceStarBatches:
-    """Iterable of raw StarBatches gathered from device-resident tensors.
+    """Iterable of raw StarBatches gathered from tensors on device.
 
-    One `torch.randperm` of `star_idx` per epoch when `shuffle`, consecutive
-    slices of `batch_size`, theta/cond looked up through the galaxy id. The
-    model applies the observation pipeline and normalization as before.
+    Args:
+        pos: (S, 3) positions.
+        vel: (S, 3) velocities.
+        theta_gal: (G, n_params) parameters of each galaxy.
+        cond_gal: (G, n_cond) conditioning of each galaxy, or None.
+        gid: (S,) galaxy index of each star.
+        star_idx: Indices of the stars to iterate over.
+        batch_size: Stars per batch.
+        shuffle: Permute `star_idx` at the start of each epoch.
+        jscale_gal: (G, 1) log_jscale of each galaxy, or None.
     """
 
     def __init__(self, pos, vel, theta_gal, cond_gal, gid, star_idx,
@@ -437,12 +457,13 @@ class DeviceStarBatches:
 
 
 class FixedStarBatches:
-    """Iterable over a validation set already passed through the pipeline.
+    """Iterable of consecutive slices of a transformed StarBatch.
 
-    Yields consecutive slices flagged `transformed=True`, so the model only
-    normalizes them: the validation loss is then a deterministic function
-    of the weights, instead of changing with each evaluation's random
-    projection and noise draw.
+    The slices are flagged `transformed=True`.
+
+    Args:
+        batch: Transformed StarBatch of all validation stars.
+        batch_size: Stars per batch.
     """
 
     def __init__(self, batch: StarBatch, batch_size):
@@ -467,11 +488,7 @@ class FixedStarBatches:
 
 def _apply_pipeline_fixed(pipeline, pos, vel, theta, cond, seed,
                           chunk=1_048_576, log_jscale=None):
-    """Run the observation pipeline once over a star set with a fixed seed.
-
-    theta goes through the pipeline too: `AddRotation` appends the
-    labels it draws per star.
-    """
+    """Run the observation pipeline once, with a fixed seed."""
     parts = []
     with torch.random.fork_rng(devices=[pos.device] if pos.is_cuda else []):
         torch.manual_seed(seed)
@@ -496,16 +513,31 @@ def prepare_device_dataloaders(
     deterministic_val=True, device='cuda', norm_chunk=65536,
     norm_max_stars=None,
 ):
-    """Device-path counterpart of `prepare_dataloaders`.
+    """Train/val iterables over stars on `device`, split by galaxy.
 
-    `data` is the dict from `read_datasets_f32`. The galaxy-level split is
-    `_split_by_galaxy` with the same seed, so the same galaxies land in the
-    same set as on the DataLoader path. The validation galaxies can be
-    capped (`max_val_galaxies`, a random subset since the split is a
-    permutation) and the validation stars pre-transformed once with a fixed
-    seed (`deterministic_val`). The norm_dict, when not supplied, is
-    measured on the training stars exactly as before, but under a fixed
-    seed so that two runs on the same data share it bit for bit.
+    Args:
+        data: Output of `read_datasets_f32`.
+        train_frac: Fraction of galaxies in the training set.
+        train_batch_size: Training batch size.
+        eval_batch_size: Validation batch size.
+        norm_dict: Normalization stats. Measured on the training stars,
+            with `seed`, if None.
+        seed: Seed of the split, the normalization and the validation
+            pipeline.
+        pre_transform_kwargs: kwargs of `build_transformation`.
+        max_val_galaxies: Keep at most this many validation galaxies,
+            a random subset.
+        deterministic_val: Pass the validation stars through the
+            pipeline once, with seed + 1.
+        device: Device holding the tensors.
+        norm_chunk: Stars per chunk when measuring `norm_dict`.
+        norm_max_stars: See `compute_field_norm`.
+
+    Returns:
+        train_loader: DeviceStarBatches of training stars.
+        val_loader: FixedStarBatches, or DeviceStarBatches if not
+            `deterministic_val`.
+        norm_dict: Normalization stats.
     """
     pre_transform_kwargs = pre_transform_kwargs or {}
     num_stars = data['num_stars']
@@ -552,9 +584,6 @@ def prepare_device_dataloaders(
 
     if norm_dict is None:
         print('Computing norm_dict from training stars (fixed seed)...')
-        # theta/cond are passed per training galaxy: their min/max (all the
-        # norm uses) equal those of the per-star broadcast, at 1/100 the
-        # memory.
         tg = torch.as_tensor(np.sort(train_gal), device=device)
         rng_devices = [device] if 'cuda' in str(device) else []
         with torch.random.fork_rng(devices=rng_devices):

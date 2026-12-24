@@ -1,18 +1,17 @@
 """Velocity-only against joint-position NLE on the Draco mocks.
 
 Compares p(v_los | log R, theta, log r_half, sigma) (`--los`) with
-p(x, y, v_los | theta, log r_half, sigma) (`--joint`) on the twelve mocks
-in vr_catalogs/mock/icrs: six with the Walker 2023 footprint applied
-(draco1_walker23_icrs, 510 stars) and six without selection
-(draco1_walker23_noSF). The mocks are read with the pipeline's own loader
-(perspective correction, |v_los| < 50 km/s cut, Draco's LVDB half-light
-radius), so both models see the stars the NPE and T2 runs saw. emcee on
-the GPU over the seven labels and the systemic velocity under the 8p_v4
-box; output per mock and model: median and 68% half-width of
-log10 rho(150 pc), z = (median - truth) / half-width, and the ratio of
-the joint model's half-width to the velocity-only one.
+p(x, y, v_los | theta, log r_half, sigma) (`--joint`) on the twelve
+mocks in dsph/catalogs/mocks/paper3-mocks: six with the Walker 2023
+footprint (draco1_walker23_icrs) and six without selection
+(draco1_walker23_noSF), with the LVDB r_half of Draco. emcee samples
+the seven labels and the systemic velocity in the 8p_v4 box. Output
+per mock and model: median and 68% half-width of log10 rho(150 pc),
+z = (median - truth) / half-width, and the joint/velocity-only
+half-width ratio.
 
-    python diagnostics/mock_sf_compare.py --los <run dir> --joint <run dir>
+    python diagnostics/mock_sf_compare.py --los <run dir> \
+        --joint <run dir>
 Writes <out>/mock_sf_compare.csv and the chains as
 <out>/<set>_<mock>_<model>.npy.
 """
@@ -36,11 +35,12 @@ from nle_dsph.transforms import StarBatch  # noqa: E402
 from infer_nle import PRIOR_MIN, PRIOR_MAX, LABELS, log_rho_150  # noqa: E402
 from scripts.diagnostics.pit_by_regime import best_checkpoint  # noqa: E402
 
-MOCKS = Path(os.path.expanduser('~/scratch/vr_catalogs/vr_catalogs/mock/icrs'))
+MOCKS = Path(os.path.expanduser('~/scratch/dsph/catalogs/mocks/paper3-mocks'))
 SETS = {'walker23': 'draco1_walker23_icrs', 'noSF': 'draco1_walker23_noSF'}
 PROFILES = ('CuspIso', 'CoreIso', 'CuspOM', 'CoreOM', 'CuspTan', 'CoreTan')
 OUT = Path(os.path.expanduser(os.environ.get(
-    'NLE_MOCK_SF_OUT', '~/scratch/projects/nle_dsph/mock_sf')))
+    'NLE_MOCK_SF_OUT',
+    '~/scratch/dsph/archive_v4/nle_dsph_validation/mock_sf')))
 
 
 def truth_labels(row: pd.Series, rhalf_kpc: float) -> np.ndarray:
@@ -52,6 +52,7 @@ def truth_labels(row: pd.Series, rhalf_kpc: float) -> np.ndarray:
 
 
 def load_mock(set_dir: str, profile: str, meta):
+    """Perspective-corrected mock stars with |v_los| < 50 km/s."""
     loader = kio.LOADERS['mock_icrs']
     kw = {k: v for k, v in dict(apply_perspective_corr=True,
                                 vlos_abs_max=50.0).items()
@@ -65,7 +66,7 @@ def load_mock(set_dir: str, profile: str, meta):
 
 
 def galaxy_log_like(model, obs, lrs, theta, device):
-    """Summed per-star log p for each row of theta (7 labels + v_sys)."""
+    """Galaxy log-likelihood per row of theta (7 labels + v_sys)."""
     n = len(obs['v'])
     X = torch.tensor(obs['X'], device=device)
     Y = torch.tensor(obs['Y'], device=device)
@@ -87,10 +88,12 @@ def galaxy_log_like(model, obs, lrs, theta, device):
 def position_factor_leak(models, obs, lrs, chain, device, n_samples=400):
     """Theta-dependence of the joint model's implied position factor.
 
-    log L_joint(theta) - log L_los(theta) = sum_i log p(x_i, y_i | theta,
-    r_half) is a constant in theta when the position factor is the
-    theta-independent Plummer profile. Returns the std of that difference
-    over posterior samples (nats) and its correlation with log rho(150 pc).
+    log L_joint(theta) - log L_los(theta)
+        = sum_i log p(x_i, y_i | theta, r_half)
+    is constant in theta when the position factor is the
+    theta-independent Plummer profile. Returns the std of that
+    difference over posterior samples (nats) and its correlation with
+    log rho(150 pc).
     """
     idx = np.random.default_rng(1).choice(len(chain), n_samples, replace=False)
     th = chain[idx]
@@ -101,7 +104,7 @@ def position_factor_leak(models, obs, lrs, chain, device, n_samples=400):
 
 
 def sample(model, obs, lrs, n_walkers, n_steps, seed, device):
-    """emcee over 7 labels + v_sys; all walkers evaluated in one GPU batch."""
+    """emcee over 7 labels + v_sys, walkers in one batch. Flat chain."""
 
     def log_post(theta):
         out = np.full(theta.shape[0], -np.inf)

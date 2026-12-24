@@ -1,20 +1,12 @@
-"""Does a noise-trained NLE equal the noiseless NLE convolved with the errors?
+"""Noisy NLE against the noiseless NLE convolved with the errors.
 
-If the per-star likelihoods are learned exactly,
+For exact models, for every sigma,
     p_noisy(v_obs | R, theta, sigma)
-        = Int p_clean(v | R, theta) N(v_obs; v, sigma) dv
-for every sigma. This script evaluates both sides at the TRUE theta on
-held-out galaxies, for a few fixed sigma values, and reports the
-difference per star and summed per galaxy (the quantity that drives a
-posterior). It also compares the two log-likelihoods along a 1-D scan of
-one parameter for a few galaxies, which is the posterior-level version of
-the same question.
-
-The convolution is done by trapezoid quadrature on a per-star grid of
-`--n-grid` points covering the intersection of v_obs +- 8 sigma and the
-intrinsic range +- 12 sigma_true, so the narrower of the two scales is
-resolved (a 0.1 km/s galaxy under 10 km/s errors, or the reverse). Both
-log-densities are converted to per-km/s before differencing.
+        = Int p_clean(v | R, theta) N(v_obs; v, sigma) dv.
+Both sides are evaluated at the true theta on held-out galaxies for a
+few fixed sigma, and the difference is reported per star and summed
+per galaxy. A 1-D scan of dm_log_rho0 compares the two galaxy
+log-likelihoods for a few galaxies.
 
     python diagnostics/check_error_convolution.py \
         --clean <run dir of the noiseless model> \
@@ -43,29 +35,24 @@ from scripts.diagnostics.pit_by_regime import (  # noqa: E402
 
 
 def log_prob(m, R, v, err, theta, lrs):
-    """Per-star log p for a model; err=None for the noiseless model."""
+    """log p per km/s of each star, err=None for the noiseless model."""
     n = R.shape[0]
     pos = torch.zeros((n, 2), device=R.device)
-    pos[:, 0] = R  # only |pos| enters with condition_on_radius
+    pos[:, 0] = R
     b = StarBatch(pos=pos, vel=v.view(n, 1),
                   vel_error=None if err is None else err.view(n, 1),
                   theta=theta, cond=lrs.view(n, 1))
-    # Reason: NLE.log_prob is a density per normalized velocity unit and
-    # each model has its own vel_scale; compare per km/s.
     return m.log_prob(b) - torch.log(m.vel_scale[0])
 
 
 def convolved_log_prob(m_clean, R, v_obs, sigma, sig_true, theta, lrs,
                        n_grid=1025, chunk=2048):
-    """log Int p_clean(v | ctx) N(v_obs; v, sigma) dv by trapezoid rule."""
+    """log Int p_clean(v | ctx) N(v_obs; v, sigma) dv (trapezoid)."""
     out = torch.empty_like(v_obs)
     for a in range(0, len(v_obs), chunk):
         sl = slice(a, a + chunk)
         vo, st = v_obs[sl], sig_true[sl]
-        # Reason: the integrand is non-negligible only where BOTH factors
-        # are, so the grid covers the intersection of the clean density's
-        # support (|v| < 12 sigma_true) and the kernel's (v_obs +- 8 sigma);
-        # a union grid under-resolves a 0.1 km/s peak under 10 km/s errors.
+        # v_obs +- 8 sigma intersected with +- 12 sigma_true.
         lo = torch.maximum(vo - 8 * sigma, -12 * st)
         hi = torch.minimum(vo + 8 * sigma, 12 * st)
         hi = torch.maximum(hi, lo + 1e-3)
@@ -164,7 +151,7 @@ def main():
     print(df.round(4).to_string(index=False))
     print(f'-> {out}')
 
-    # posterior-level: scan dm_log_rho0 for 6 galaxies at sigma = 1 and 3
+    # Scan dm_log_rho0 for 6 galaxies at sigma = 1 and 3.
     try:
         k = LABELS.index('dm_log_rho0')
         gsel = torch.arange(G)[(sig_true > 2) & (sig_true < 15)][:6]
@@ -205,7 +192,7 @@ def main():
         png = Path(a.clean) / f'error_convolution_{tag}.png'
         fig.savefig(png, dpi=120)
         print(f'-> {png}')
-    except Exception as ex:  # plotting is a convenience, not the test
+    except Exception as ex:
         print('scan figure skipped:', ex)
 
 

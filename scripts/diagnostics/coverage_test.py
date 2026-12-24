@@ -1,30 +1,27 @@
-"""Coverage of per-star NLE posteriors on held-out simulated galaxies.
+"""Coverage of NLE posteriors on held-out simulated galaxies.
 
-One galaxy at a time: build its observation (projection along z, fixed
-per-component errors, optional position selection, optional split of the
-stars into measured subsets), sample the 7 labels with emcee on the GPU
-(all walkers in one batch), and record z = (median - truth) / half-width
-and the PIT of log10 rho(150 pc). Systemic velocities are fixed at 0,
-which is the simulated galaxies' rest frame.
+Per galaxy: build the observation (projection along z, fixed errors
+per component, optional position selection, optional split of the
+stars into measured subsets), sample the 7 labels with emcee, and
+record z = (median - truth) / half-width and the PIT of
+log10 rho(150 pc). The systemic velocity is fixed at 0, the rest frame
+of the simulations.
 
 Modes:
-  selection  the velocity-only model p(v_los | log R, ...) on the same
-             galaxies with no selection, with only R < r_half kept, and
-             with only R > r_half kept. A position-only selection cancels
-             from a likelihood conditioned on R, so the posteriors should
-             stay calibrated in all three (the widths change with the
-             star count and the radii, not the coverage).
-  mixed      three likelihoods on the same galaxies: v_los for all stars
-             (model `los`), the mixed likelihood with v_los for a random
-             half of the stars and (v_x, v_y) for the other half (models
-             `los` and `pm`), and all three components for all stars
-             (model `v3d`). Mixed should be calibrated and sit between the
-             other two in width.
+  selection  the velocity-only model p(v_los | log R, ...) with no
+             selection, with only R < r_half and with only R > r_half.
+             A selection on position alone cancels from a likelihood
+             conditioned on R, so all three should be calibrated.
+  mixed      v_los for all stars (model `los`), v_los for a random
+             half and (v_x, v_y) for the other half (`los` and `pm`),
+             and all three components for all stars (`v3d`). Mixed
+             should be calibrated and between the other two in width.
 
     python diagnostics/coverage_test.py --mode selection --los <run dir>
     python diagnostics/coverage_test.py --mode mixed --los <run dir> \
         --pm <run dir> --v3d <run dir>
-Writes <out>/<mode>_<case>.csv (one row per galaxy) and prints a summary.
+Writes <out>/<mode>_<case>_<tag>.csv (one row per galaxy) and prints a
+summary.
 """
 
 import argparse
@@ -48,14 +45,14 @@ from scripts.diagnostics.pit_by_regime import (  # noqa: E402
 )
 
 PMIN, PMAX = PRIOR_MIN[:7], PRIOR_MAX[:7]
-OUT = Path(os.path.expanduser('~/scratch/projects/nle_dsph')) / 'coverage'
+OUT = Path(os.path.expanduser(
+    '~/scratch/dsph/archive_v4/nle_dsph_validation')) / 'coverage'
 
 
 class Term:
     """One additive term of the galaxy log-likelihood.
 
-    A model applied to the subset of stars that carries its measurement;
-    a galaxy with mixed completeness is a sum of such terms.
+    A model applied to the stars that carry its measurement.
     """
 
     def __init__(self, model, R, vel, err, lrs):
@@ -65,7 +62,7 @@ class Term:
         self.n = R.shape[0]
 
     def log_like(self, theta):
-        """Sum of per-star log p for each row of theta, shape (n_walkers,)."""
+        """Sum of log p over the stars per theta row, (n_walkers,)."""
         nw = theta.shape[0]
         n = self.n
         pos = torch.zeros((nw * n, 2), device=theta.device)
@@ -81,7 +78,7 @@ class Term:
 
 
 def sample(terms, n_walkers, n_steps, seed, device):
-    """emcee over the 7 labels with the box prior; returns the flat chain."""
+    """emcee over the 7 labels in the box prior. Flat chain."""
     rng = np.random.default_rng(seed)
 
     def log_post(theta):
@@ -112,7 +109,7 @@ def summarize(chain, truth, lrs):
 
 
 def build_cases(mode, pos, vel, n, errs, models, rng):
-    """Yield (case name, [Term]) for one galaxy, given its z-projection."""
+    """Yield (case, [(model, star mask, vel, err)]) for one galaxy."""
     R = pos[:, :2].norm(dim=1)
     v_los = vel[:, 2:3] + errs['los'] * torch.randn(n, 1)
     e_los = torch.full((n, 1), errs['los'])

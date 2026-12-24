@@ -1,4 +1,4 @@
-"""Unit tests for the Observation container's geometry contract."""
+"""Tests for the geometry handling of Observation."""
 
 import numpy as np
 
@@ -14,7 +14,7 @@ BASE = dict(vlos_kms=VLOS, vlos_err_kms=VERR, log_rstar_kpc=-0.5)
 
 
 def test_positions_alone_select_position_mode():
-    """One geometry given means no choice to make."""
+    """Positions alone select position mode and leave R_proj unset."""
     obs = Observation(pos_kpc=POS, **BASE)
 
     assert obs.use == 'position'
@@ -22,7 +22,7 @@ def test_positions_alone_select_position_mode():
 
 
 def test_radii_alone_select_radius_mode():
-    """The mirror case: radii given, positions stay absent."""
+    """Radii alone select radius mode and leave positions unset."""
     obs = Observation(R_proj_kpc=RADII, **BASE)
 
     assert obs.use == 'radius'
@@ -30,13 +30,13 @@ def test_radii_alone_select_radius_mode():
 
 
 def test_both_without_use_is_refused():
-    """R_proj is a separate measurement, so the caller picks."""
+    """Positions and radii without `use` raise ValueError."""
     assert raises(ValueError, 'use=', Observation,
                   pos_kpc=POS, R_proj_kpc=RADII, **BASE)
 
 
 def test_both_with_use_keeps_both_arrays_untouched():
-    """Selecting one must not discard or overwrite the other."""
+    """`use` selects one geometry and keeps both arrays unchanged."""
     obs = Observation(pos_kpc=POS, R_proj_kpc=RADII, use='radius', **BASE)
 
     assert obs.use == 'radius'
@@ -45,12 +45,12 @@ def test_both_with_use_keeps_both_arrays_untouched():
 
 
 def test_neither_geometry_is_refused():
-    """Velocities alone are not an observation."""
+    """An observation without positions or radii raises ValueError."""
     assert raises(ValueError, 'neither was set', Observation, **BASE)
 
 
 def test_use_naming_an_absent_field_is_refused():
-    """A typo must not silently fall back to the other field."""
+    """`use` naming an absent field raises ValueError."""
     assert raises(ValueError, 'pos_kpc is None', Observation,
                   R_proj_kpc=RADII, use='position', **BASE)
 
@@ -61,7 +61,7 @@ def test_unknown_use_is_refused():
 
 
 def test_mismatched_lengths_are_refused():
-    """A catalogue cut applied to one array and not another."""
+    """Arrays of different lengths raise ValueError."""
     assert raises(ValueError, 'to match', Observation,
                   pos_kpc=POS[:-1], **BASE)
     assert raises(ValueError, 'to match', Observation,
@@ -69,7 +69,7 @@ def test_mismatched_lengths_are_refused():
 
 
 def test_model_positions_packs_radii_so_the_norm_is_R():
-    """A radius-conditioned model reduces pos to |pos|."""
+    """model_positions packs radii as (R, 0)."""
     packed = Observation(R_proj_kpc=RADII, **BASE).model_positions()
 
     assert packed.shape == (N, 2)
@@ -84,14 +84,14 @@ def test_model_positions_passes_positions_through():
 
 
 class _FakeModel:
-    """Minimal stand-in: galaxy_log_prob reads only this flag first."""
+    """Stand-in model with only the `condition_on_radius` flag."""
 
     def __init__(self, condition_on_radius):
         self.condition_on_radius = condition_on_radius
 
 
 def test_radius_model_refuses_position_when_a_radius_was_measured():
-    """The model would derive |pos| and ignore the measured R_proj."""
+    """A radius model rejects positions when R_proj was measured."""
     from nle_dsph.api import galaxy_log_prob
 
     obs = Observation(pos_kpc=POS, R_proj_kpc=RADII, use='position', **BASE)
@@ -101,8 +101,7 @@ def test_radius_model_refuses_position_when_a_radius_was_measured():
 
 
 def test_radius_model_accepts_positions_when_no_radius_was_measured():
-    """Deriving the radius is fine when the catalog gave no R column:
-    that is exactly what training does with the projected (X, Y)."""
+    """A radius model accepts positions when no R_proj was given."""
     from nle_dsph.api import galaxy_log_prob
 
     obs = Observation(pos_kpc=POS, **BASE)

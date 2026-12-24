@@ -1,24 +1,20 @@
-"""Corner and profile figures for the velocity-only vs joint NLE mock test.
+"""Corner and profile figures for the velocity-only vs joint NLE test.
 
-For each mock with saved chains from `mock_sf_compare.py`: a corner plot
-of the seven labels (radii in kpc) for both models with the truth, and a
-four-panel profile figure: (a) log10 of the dark-matter density rho(r)
-in Msun/kpc^3 against 3-D radius r in kpc, (b) its logarithmic slope,
-(c) the line-of-sight dispersion sigma_los(R) in km/s and (d) the
-line-of-sight kurtosis kappa_los(R) (3 for a Gaussian) against projected
-radius R in kpc. Bands are the 16-84% range over posterior draws; in (c)
-and (d) the curves are the Jeans prediction at the median draw and the
-points with bars the bin-averaged posterior predictive over the stars of
-each data bin (sqrt(mean_i sigma2_i) and mean_i sigma4_i / (mean_i
-sigma2_i)^2), offset slightly in R per model. Black points are the
-error-deconvolved dispersion and kurtosis fits per bin (dsph_analysis),
-black dashed lines the truth (fourth-order Jeans with beta' = beta).
-Colours: Okabe-Ito blue for the velocity-only model, vermillion for the
-joint model, no hatching.
+For each mock with chains from `mock_sf_compare.py`: a corner plot of
+the seven labels (radii in kpc) for both models with the truth, and a
+four-panel profile figure: (a) log10 rho(r) [Msun/kpc^3] and (b)
+d ln rho / d ln r against 3-D radius r [kpc], (c) sigma_los(R) [km/s]
+and (d) kappa_los(R) (3 for a Gaussian) against projected radius R
+[kpc]. Bands are 16-84% over posterior draws. In (c) and (d) curves
+are the median Jeans prediction over draws and points the bin-averaged
+posterior predictive (see `bin_averaged`). Black points are
+error-deconvolved fits per bin, black dashed lines the truth
+(fourth-order Jeans with beta' = beta).
 
     python diagnostics/plot_mock_sf.py [--chains <dir>] [--sets ...]
         [--profiles ...] [--n-draws 150]
-Writes <chains>/figures/corner_<set>_<mock>.png and profiles_<set>_<mock>.png.
+Writes <chains>/figures/corner_<set>_<mock>.png and
+profiles_<set>_<mock>.png.
 """
 
 import argparse
@@ -44,7 +40,7 @@ from scripts.diagnostics.profiles import (  # noqa: E402
 from scripts.diagnostics.mock_sf_compare import (  # noqa: E402
     MOCKS, SETS, PROFILES, OUT, load_mock, truth_labels)
 
-# Okabe-Ito blue and vermillion; line style and marker as second channel.
+# Okabe-Ito blue and vermillion, line style and marker as a second cue.
 STYLE = {'velocity-only p(v | R)': dict(color='#0072B2', ls='-', marker='o'),
          'joint p(x, y, v)': dict(color='#D55E00', ls='--', marker='s')}
 TRUTH = dict(color='black', ls=(0, (6, 3)), lw=1.6)
@@ -54,10 +50,10 @@ X_OFFSET = {'velocity-only p(v | R)': 0.95, 'joint p(x, y, v)': 1.05}
 
 
 def to_kpc(chain: np.ndarray, lrs: float) -> np.ndarray:
-    """Convert a label-space chain (radii in r_half units) to radii in kpc.
+    """Label-space chain (radii in r_half units) to radii in kpc.
 
     Args:
-        chain: Posterior samples, shape (n, >= 7); columns 3 and 6 are
+        chain: Posterior samples, shape (n, >= 7). Columns 3 and 6 are
             log10 r_dm and log10 r_a in units of r_half.
         lrs: log10 of the half-light radius in kpc.
 
@@ -106,8 +102,8 @@ def binned_data(R_stars: np.ndarray, v: np.ndarray, e: np.ndarray) -> tuple:
         e: Their errors [km/s].
 
     Returns:
-        Tuple `(disp, kurt, edges)`: the two `dsph_analysis` result dicts
-        and the list of `(R_lo, R_hi)` bin edges in kpc.
+        Tuple `(disp, kurt, edges)`: the two `dsph_analysis` result
+        dicts and the list of `(R_lo, R_hi)` bin edges in kpc.
     """
     nb = len(R_stars) // 4
     disp = vdisp.calc_vdisp_los_binned(
@@ -151,7 +147,7 @@ def profile_figure(chains: dict, obs: dict, lrs: float, truth: np.ndarray,
     """Four-panel profile figure for every model against data and truth.
 
     Args:
-        chains: Model name -> label-space samples (radii in r_half units).
+        chains: Model name -> label-space samples (radii in r_half).
         obs: Mock observation dict with `X`, `Y`, `v`, `err`.
         lrs: log10 r_half [kpc].
         truth: True labels in label space.

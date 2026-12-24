@@ -1,12 +1,11 @@
 #!/bin/bash
-# queue_nle.sh — run train_nle.sh configs one after another (tara has no
-# scheduler and is shared, so runs are queued rather than stacked).
+# queue_nle.sh: run train_nle.sh configs one after another.
 #
 #   ./slurm/queue_nle.sh [--after PID] <config[:arm]> [<config[:arm]> ...]
 #
 # --after PID: wait for that process to exit before the first run.
 # Each run goes through train_nle.sh in the foreground, so its memory
-# guard applies; a run that fails does not stop the queue.
+# guard applies. A failed run does not stop the queue.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ "${1:-}" == "--after" ]]; then

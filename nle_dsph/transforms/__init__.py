@@ -1,4 +1,4 @@
-"""Observation pipeline components for per-star NLE."""
+"""Observation pipeline for NLE."""
 
 from .basic import StarBatch
 from .projection import RandomProjection

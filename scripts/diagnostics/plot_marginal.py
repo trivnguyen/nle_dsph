@@ -1,14 +1,11 @@
 """Corner and profile figures for marginal_test.py chains: mixed vs
-marginalised 3-D vs full 3-D on the same galaxy.
+marginalized 3-D vs full 3-D on the same galaxy.
 
     python diagnostics/plot_marginal.py [--galaxies 0 1 2] [--shard 42]
 Reads <marginal dir>/chain_g<g>_<case>.npy and truth_g<g>.npy, writes
-<marginal dir>/figures/{corner,profiles}_g<g>.png. Default: every galaxy
-with a complete set of chains. The profile figure's data panels use the
-v_los of every star (what the fully measured case sees); the mixed and
-marginalised likelihoods saw v_los on half of them. Observations come
-from obs_g<g>.npz when marginal_test saved it, else they are regenerated
-by replaying marginal_test's seeded draws on the same device.
+<marginal dir>/figures/{corner,profiles}_g<g>.png. Default: every
+galaxy with a complete set of chains. The data panels use v_los of
+every star.
 """
 
 import argparse
@@ -32,7 +29,8 @@ import scripts.diagnostics.plot_mock_sf as pms  # noqa: E402
 from scripts.diagnostics.plot_mock_sf import LABELS_KPC, to_kpc  # noqa: E402
 from scripts.diagnostics.pit_by_regime import load_shard  # noqa: E402
 
-MARG = Path(os.path.expanduser('~/scratch/projects/nle_dsph/marginal'))
+MARG = Path(os.path.expanduser(
+    '~/scratch/dsph/archive_v4/nle_dsph_validation/marginal'))
 # Okabe-Ito blue / vermillion / bluish green.
 STYLE = {
     'mixed': dict(color='#0072B2', ls='-', marker='o',
@@ -42,7 +40,7 @@ STYLE = {
     'v3d_all': dict(color='#009E73', ls=':', marker='^',
                     label='3-D model, all components measured'),
 }
-# profile_figure looks its styles up by chain name in plot_mock_sf's dicts
+# Register the styles under the chain labels.
 pms.STYLE.update({v['label']: v for v in STYLE.values()})
 pms.X_OFFSET.update({STYLE['mixed']['label']: 0.92,
                      STYLE['marg']['label']: 1.0,
@@ -50,8 +48,10 @@ pms.X_OFFSET.update({STYLE['mixed']['label']: 0.92,
 
 
 def replay_obs(shard, n_gal, g, err_los, err_pm, seed, device):
-    """Regenerate marginal_test's observation for galaxy g by replaying
-    its torch draws in order (same seed, same device)."""
+    """Regenerate marginal_test's observation of galaxy g.
+
+    Replays its torch draws in order, so seed and device must match.
+    """
     pos, vel, th, lrs, n = load_shard(shard, n_gal)
     ptr = np.concatenate([[0], np.cumsum(n.numpy())])
     torch.manual_seed(seed)
@@ -92,8 +92,6 @@ def main() -> None:
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     gal = a.galaxies
     if gal is None:
-        # Reason: the galaxy id was re-extracted inside an f-string, which
-        # is a SyntaxError before Python 3.12 (backslash in the expression).
         def galaxy_id(path):
             return re.search(r'truth_g(\d+)', path).group(1)
 

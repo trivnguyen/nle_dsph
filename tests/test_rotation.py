@@ -1,4 +1,4 @@
-"""Unit tests for `AddRotation` and its wiring into the pipeline."""
+"""Tests for `AddRotation` and its use in the pipeline."""
 
 import math
 
@@ -15,7 +15,7 @@ PROJECTION_ARGS = {'axis': 2, 'use_proper_motions': False}
 
 
 def make_batch(n_stars=4096, seed=0):
-    """Raw 3-D stars with a per-star angular-momentum scale of 10."""
+    """Raw 3-D stars with angular-momentum scale 10 (log_jscale = 1)."""
     generator = torch.Generator().manual_seed(seed)
     return StarBatch(
         pos=torch.randn(n_stars, 3, generator=generator),
@@ -30,7 +30,7 @@ def lz_of(batch):
 
 
 def test_no_rotation_face_on_returns_the_input():
-    """k = 0 and i = 0: nothing may change."""
+    """k = 0 and i = 0 leave the batch unchanged."""
     batch = make_batch()
     out = AddRotation(rot_frac_range=(0.0, 0.0),
                       cos_inc_range=(1.0, 1.0))(batch)
@@ -42,7 +42,7 @@ def test_no_rotation_face_on_returns_the_input():
 def test_reflection_keeps_the_integrals_and_the_positions():
     """Only the sign of v_phi changes: |v|, |L|, |L_z|, v_R, v_z stay."""
     batch = make_batch()
-    # Reason: tiny J0 makes tanh a step, so every star ends with L_z > 0.
+    # Tiny J0 makes tanh a step, so every star ends with L_z > 0.
     out = AddRotation(rot_frac_range=(1.0, 1.0), log_j0_range=(-6.0, -6.0),
                       cos_inc_range=(1.0, 1.0))(batch)
 
@@ -79,7 +79,7 @@ def test_fraction_with_positive_lz_follows_the_tanh_law():
 
 
 def test_inclination_uses_agama_euler_convention():
-    """agama.makeRotationMatrix(0, i, 0): X = x, Y = c y + s z, Z = -s y + c z."""
+    """Inclination matches agama.makeRotationMatrix(0, i, 0)."""
     i = 0.3
     batch = make_batch(64)
     out = AddRotation(rot_frac_range=(0.0, 0.0),
@@ -105,7 +105,7 @@ def test_three_labels_are_appended_in_range():
 
 
 def test_rotation_needs_the_fixed_projection_axis():
-    """A random projection would destroy the inclination label."""
+    """Rotation without a fixed projection axis raises ValueError."""
     assert raises(ValueError, 'axis', build_transformation,
                   apply_rotation=True, apply_projection=True,
                   projection_args={'use_proper_motions': False})

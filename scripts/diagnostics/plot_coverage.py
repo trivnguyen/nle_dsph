@@ -1,9 +1,9 @@
 """Summary figure for a coverage_test run (selection or mixed mode).
 
-Three panels over the galaxies of one run: (a) the 68% half-width of
+Three panels over the galaxies of one run. (a) The 68% half-width of
 log10 rho(150 pc) per galaxy for each case, galaxies ordered by the
-first case's half-width; (b) z = (median - truth) / half-width per
-galaxy, grey band |z| <= 1; (c) the empirical CDF of the PIT of
+first case's half-width. (b) z = (median - truth) / half-width per
+galaxy, gray band |z| <= 1. (c) The empirical CDF of the PIT of
 log10 rho(150 pc) for each case against the uniform diagonal, with the
 Kolmogorov-Smirnov p-value in the legend.
 
@@ -23,8 +23,8 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from scipy.stats import kstest  # noqa: E402
 
-COV = Path(os.path.expanduser('~/scratch/projects/nle_dsph/coverage'))
-# Okabe-Ito: blue, vermillion, bluish green.
+COV = Path(os.path.expanduser(
+    '~/scratch/dsph/archive_v4/nle_dsph_validation/coverage'))
 CASES = {
     'selection': [('none', 'all stars'), ('inner', 'R < r_half only'),
                   ('outer', 'R > r_half only')],
@@ -32,6 +32,7 @@ CASES = {
               ('mixed', 'v_los on half, (v_x, v_y) on half'),
               ('v3d_all', '(v_x, v_y, v_los), all stars')],
 }
+# Okabe-Ito: blue, vermillion, bluish green.
 STYLE = [dict(color='#0072B2', marker='o'), dict(color='#D55E00', marker='s'),
          dict(color='#009E73', marker='^')]
 

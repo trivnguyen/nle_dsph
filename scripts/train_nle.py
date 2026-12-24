@@ -5,11 +5,9 @@ import sys
 from pathlib import Path
 
 os.environ.setdefault('WANDB_DATA_DIR',
-                      os.path.expanduser('~/scratch/wandb_data'))
+                      os.path.expanduser('~/scratch/dsph/models/wandb_data'))
 
-# Reason: this script lives in scripts/, so the repo root -- the parent
-# of the `nle_dsph` package -- has to be importable before the package
-# imports below. Drop this once the project is pip-installed.
+# Repo root on the path until the package is pip-installed.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import warnings
@@ -49,7 +47,6 @@ def main(config: ml_collections.ConfigDict, config_path: str = None):
         print("[Checkpoint] Reset optimizer: "
               f"{config.get('reset_optimizer', False)}")
 
-        # Reuse the norm_dict from the resumed checkpoint's hyper_parameters.
         resume_checkpoint = torch.load(
             checkpoint_path, map_location='cpu', weights_only=False)
         norm_dict = resume_checkpoint['hyper_parameters']['norm_dict']
@@ -61,18 +58,14 @@ def main(config: ml_collections.ConfigDict, config_path: str = None):
     print(f"[Data] Train batches: {len(train_loader)}, "
           f"Val batches: {len(val_loader)}")
     if torch.cuda.is_available():
-        # Return the data-preparation scratch (norm statistics, index
-        # temporaries) to the system so concurrent runs can use it.
+        # Release the data-preparation scratch on a shared GPU.
         torch.cuda.empty_cache()
 
     print("[Transforms] Building pre-transforms...")
     pre_transforms = build_transformation(**config.pre_transforms.to_dict())
 
     print("[Model] Creating NLE model...")
-    # Reason: the flow is initialized here, so the seed has to be set
-    # before it, not merely before `fit`. Seeding only before training
-    # left initialization drawing from torch's entropy-seeded default
-    # generator, so two runs of one config produced different models.
+    # Seed before model creation so the initialization is reproducible.
     pl.seed_everything(config.seed_training, workers=True)
     model = create_model(config, pre_transforms, norm_dict)
     summarize(model, max_depth=3)

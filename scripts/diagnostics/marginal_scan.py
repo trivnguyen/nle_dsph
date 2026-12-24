@@ -1,17 +1,12 @@
-"""1-D log-likelihood scans for the marginalisation test.
+"""1-D log-likelihood scans for the marginalization test.
 
 For each held-out galaxy and each of the seven labels, the galaxy
-log-likelihood along a scan of that label with the others held at the
-truth, under the three likelihoods of `marginal_test.py` on the same
-mixed data (v_los on a random half of the stars, (v_x, v_y) on the
-other half): `mixed` (los + pm models), `marg` (3-D model with each
-star's missing components integrated out), `v3d_all` (3-D model with
-every star fully measured, for reference). Curves are shown as
-log L - max log L. Mixed and marg should coincide up to the per-star
-quadrature error (~1 nat per galaxy); v3d_all is narrower.
+log-likelihood along that label with the others at the truth, under
+the `mixed`, `marg` and `v3d_all` likelihoods of `marginal_test.py`.
+Curves are log L - max log L.
 
-    python diagnostics/marginal_scan.py --los <run> --pm <run> --v3d <run> \
-        --galaxies 5 12 15 [--n-points 41] [--n-grid 33]
+    python diagnostics/marginal_scan.py --los <run> --pm <run> \
+        --v3d <run> --galaxies 5 12 15 [--n-points 41] [--n-grid 33]
 Writes <marginal dir>/figures/scan_g<g>.png and scan_g<g>.npz.
 """
 
@@ -37,7 +32,7 @@ PMIN, PMAX = PRIOR_MIN[:7], PRIOR_MAX[:7]
 
 
 def likelihoods(models, obs, lrs, a):
-    """Three callables theta (n, 7) -> galaxy log L (n,) on one galaxy."""
+    """Callables theta (n, 7) -> galaxy log L (n,) for one galaxy."""
     R, v_los, v_pm, e_los, e_pm, half, scale = (
         obs[k] for k in ('R', 'v_los', 'v_pm', 'e_los', 'e_pm', 'half', 'scale'))
     ng = R.shape[0]
@@ -155,11 +150,8 @@ def main():
         fig.savefig(out, dpi=120)
         plt.close(fig)
         np.savez(OUT / f'scan_g{g}.npz', truth=truth, **store)
-        # Reason: the quadrature grid is sized by the galaxy's true
-        # velocity scale, so far from the truth (hundreds of nats down,
-        # where the model's own scale differs by orders of magnitude) the
-        # integral is under-resolved. Compare only within the plotted
-        # window, log L > max - 25, which is all a posterior ever sees.
+        # Compare within 25 nats of the peak, where the quadrature over
+        # the missing components is resolved.
         devs = []
         for nm in LABELS:
             cm, cg = store[f'{nm}_mixed'], store[f'{nm}_marg']

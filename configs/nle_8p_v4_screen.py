@@ -1,15 +1,13 @@
-"""Screening arms for the production NLE (tara).
+"""Architecture screening arms for the production NLE.
 
-Usage (one arm per process; two arms fit side by side on the GB10):
+Usage (one arm per process):
     ./slurm/train_nle.sh configs/nle_8p_v4_screen.py:A
     ./slurm/train_nle.sh configs/nle_8p_v4_screen.py:B
 
-Every arm: 57 shards, batch 16384, 60k steps (~1B star-draws, 2.4x the
-5-shard run's total), same data seed and the same deterministic val set,
-so val/loss is comparable at the 0.001 nat level. Decision rule and the
-reading of each arm: notes/nle_production_design.md, section 3.
+Every arm: 57 shards, batch 16384, 60k steps, the same data seed and
+deterministic validation set.
 
-    A  control: the T2 architecture (4x[128,128], 8 bins, ctx 64)
+    A  production: 4x[128,128], 8 bins, ctx 64
     B  wider:   5x[256,256], 16 bins, ctx [256,256]->128   (default)
     C  deeper:  8x[256,256], 16 bins, ctx 128
     D  B with SiLU conditioner activation instead of tanh
@@ -56,6 +54,6 @@ def get_config(arm='B'):
     config.scheduler.warmup_steps = 2_000
     config.num_steps = config.scheduler.decay_steps
     config.val_check_interval = 5_000
-    config.patience = 100  # never stop a screening arm early
-    config.precision = '32-true'  # user's call 2026-10-07: fp32 everywhere
+    config.patience = 100  # no early stopping
+    config.precision = '32-true'
     return config

@@ -234,11 +234,17 @@ def prepare_data(config: ml_collections.ConfigDict, norm_dict=None):
     (`datasets.prepare_device_dataloaders`); otherwise the original
     DataLoader path is used.
     """
+    if config.pre_transforms.get('apply_rotation', False) and not config.get(
+            'data_on_device', False):
+        raise ValueError('apply_rotation is only wired into the device data '
+                         'path; set data_on_device=True.')
     if config.get('data_on_device', False):
         data = datasets.read_datasets_f32(
             config.data_root, config.data_name, config.num_datasets,
             labels=config.labels, cond_labels=config.get('cond_labels', None),
-            init=config.get('init', 0))
+            init=config.get('init', 0),
+            jscale_column=config.get('jscale_column', None),
+            jscale_velocity_column=config.get('jscale_velocity_column', None))
         # Lightning's accelerator name is not a torch device name:
         # 'gpu' means CUDA here, 'mps' is Apple-silicon unified memory.
         device = {'gpu': 'cuda', 'mps': 'mps'}.get(
@@ -297,6 +303,7 @@ def create_model(
         norm_dict=norm_dict,
         condition_on_position=config.model.get('condition_on_position', False),
         condition_on_radius=config.model.get('condition_on_radius', False),
+        condition_on_angle=config.model.get('condition_on_angle', False),
         # Reason: a model trained without measurement noise has no sigma
         # to condition on.
         condition_on_error=config.pre_transforms.get(

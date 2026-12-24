@@ -4,6 +4,7 @@ import torch
 
 from .basic import StarBatch
 from .projection import RandomProjection
+from .rotation import AddRotation
 from .uncertainty import UncertaintySampler
 
 
@@ -24,9 +25,11 @@ def build_transformation(
     projection_args: dict = None,
     apply_uncertainty: bool = False,
     uncertainty_args=None,
+    apply_rotation: bool = False,
+    rotation_args: dict = None,
 ) -> Compose:
     """
-    Build the observation pipeline (projection + measurement uncertainty).
+    Build the observation pipeline (rotation + projection + uncertainty).
 
     This is the stochastic, per-batch augmentation the NLE model applies in
     `_prepare_batch` during training. It produces physical fields only;
@@ -36,8 +39,21 @@ def build_transformation(
     chain multiple `UncertaintySampler` transforms, each perturbing its own
     velocity component (`vel_idx`) with its own `distribution_type` and
     parameters (e.g. one for v_los and one per proper-motion component).
+
+    `apply_rotation` prepends `AddRotation` (rotation by v_phi reflection
+    and a random inclination; appends three labels to theta). It fixes
+    the observer frame, so the projection must use `axis=2`.
     """
     transforms = []
+
+    if apply_rotation:
+        projection_axis = (projection_args or {}).get('axis', None)
+        if not apply_projection or projection_axis != 2:
+            raise ValueError(
+                'apply_rotation sets the viewing angle itself; use '
+                "apply_projection=True with projection_args['axis'] = 2. "
+                'A random projection would discard the inclination.')
+        transforms.append(AddRotation(**(rotation_args or {})))
 
     if apply_projection:
         transforms.append(RandomProjection(**(projection_args or {})))
@@ -95,6 +111,7 @@ def compute_field_norm(
     # min/max of the concatenation, without holding every chunk in memory
     # (for 530M stars the concatenation alone was 17 GB of scratch).
     pos_source, vel_source = batch.pos, batch.vel
+    jscale_source = batch.log_jscale       # per star, like pos/vel
     n = pos_source.shape[0]
     if max_stars is not None and n > max_stars:
         # Reason: with replacement, so the draw stays O(max_stars) -- a
@@ -104,6 +121,8 @@ def compute_field_norm(
         rows = torch.randint(n, (max_stars,), generator=generator)
         rows = rows.sort().values          # sorted: one ordered gather
         pos_source, vel_source = pos_source[rows], vel_source[rows]
+        if jscale_source is not None:
+            jscale_source = jscale_source[rows.to(jscale_source.device)]
         n = max_stars
         print(f'Field normalization on {max_stars:,} of '
               f'{batch.pos.shape[0]:,} stars')
@@ -117,8 +136,10 @@ def compute_field_norm(
 
     for start in range(0, n, batch_size):
         stop = start + batch_size
-        chunk = StarBatch(pos=pos_source[start:stop],
-                          vel=vel_source[start:stop])
+        chunk = StarBatch(
+            pos=pos_source[start:stop], vel=vel_source[start:stop],
+            log_jscale=(None if jscale_source is None
+                        else jscale_source[start:stop]))
         out = pipeline(chunk)
         _update('pos', out.pos)
         _update('vel', out.vel)
@@ -136,6 +157,18 @@ def compute_field_norm(
         field = getattr(batch, name, None)
         if field is not None:
             _update(name, field)
+
+    # labels appended by a transform (AddRotation) are not in the stored
+    # theta; their prior range gives the same midrange/half-range
+    for transform in pipeline.transforms:
+        extra_min = getattr(transform, 'theta_min', None)
+        if extra_min is None or 'theta' not in lo:
+            continue
+        extra_max = transform.theta_max
+        lo['theta'] = torch.cat([lo['theta'], torch.tensor(
+            extra_min, dtype=lo['theta'].dtype, device=lo['theta'].device)])
+        hi['theta'] = torch.cat([hi['theta'], torch.tensor(
+            extra_max, dtype=hi['theta'].dtype, device=hi['theta'].device)])
 
     norm = {}
     for name in ('pos', 'vel', 'vel_error', 'theta', 'cond'):

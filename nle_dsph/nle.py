@@ -53,6 +53,11 @@ class NLE(pl.LightningModule):
         likelihood p(v_los | R, theta) is axisymmetric, so this removes
         a symmetry the flow would otherwise have to learn and makes the
         context independent of the sky orientation.
+    condition_on_angle : bool, default=False
+        With `condition_on_radius`, append X/R and Y/R (the direction of
+        the star on the sky) to log10 R. Needed once the model is not
+        axisymmetric on the sky, e.g. with `AddRotation`, whose rotation
+        axis projects onto +Y.
     condition_on_error : bool, default=True
         Include the per-star measurement sigma `vel_error` in the context.
         False for a model trained on noiseless velocities, which then
@@ -81,15 +86,20 @@ class NLE(pl.LightningModule):
         optimizer_args: dict = None,
         scheduler_args: dict = None,
         pre_transforms=None,
+        condition_on_angle: bool = False,
     ):
         super().__init__()
         self.norm_dict = norm_dict
         self.condition_on_position = condition_on_position
         self.condition_on_radius = condition_on_radius
+        self.condition_on_angle = condition_on_angle
         self.condition_on_error = condition_on_error
         if condition_on_radius and not condition_on_position:
             raise ValueError('condition_on_radius requires '
                              'condition_on_position=True')
+        if condition_on_angle and not condition_on_radius:
+            raise ValueError('condition_on_angle requires '
+                             'condition_on_radius=True')
         self.flows_args = flows_args or {}
         self.context_embedding_args = context_embedding_args
         self.optimizer_args = optimizer_args or {}
@@ -133,7 +143,7 @@ class NLE(pl.LightningModule):
             self.target_fields = ['vel']
             self.context_fields = ['pos'] + context
             if self.condition_on_radius:
-                dims['pos'] = 1
+                dims['pos'] = 3 if self.condition_on_angle else 1
         else:
             self.target_fields = ['pos', 'vel']
             self.context_fields = context
@@ -173,8 +183,12 @@ class NLE(pl.LightningModule):
             if field == 'pos' and self.condition_on_radius:
                 # Reason: log10 R in kpc spans ~[-3, 1.5]; a fixed
                 # scaling keeps norm_dict unchanged for this option.
-                log_r = torch.log10(value.norm(dim=1, keepdim=True) + 1e-6)
-                return (log_r + 1.0) / 1.0
+                radius = value.norm(dim=1, keepdim=True)
+                log_r = torch.log10(radius + 1e-6)
+                if not self.condition_on_angle:
+                    return (log_r + 1.0) / 1.0
+                direction = value / radius.clamp_min(1e-12)
+                return torch.cat([(log_r + 1.0) / 1.0, direction], dim=1)
             return (value - getattr(self, f'{field}_loc')) / getattr(
                 self, f'{field}_scale')
 

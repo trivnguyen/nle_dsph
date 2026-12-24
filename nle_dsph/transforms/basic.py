@@ -34,6 +34,10 @@ class StarBatch:
             noise) has been applied, so the model must not apply it again.
             Set by the deterministic validation set; raw loader batches
             leave it False.
+        log_jscale: Per-star log10 of the host galaxy's angular-momentum
+            scale R_h * V (kpc km/s; V is the halo v_c(R_h) or the
+            stars' sigma_3D), (B, 1). Read only by
+            `AddRotation`, never by the model. None when unused.
     """
 
     pos: Tensor
@@ -42,6 +46,7 @@ class StarBatch:
     theta: Tensor | None = None
     cond: Tensor | None = None
     transformed: bool = False
+    log_jscale: Tensor | None = None
 
     def clone(self) -> "StarBatch":
         """Return a deep copy so transforms never mutate their input."""
@@ -53,6 +58,8 @@ class StarBatch:
             theta=None if self.theta is None else self.theta.clone(),
             cond=None if self.cond is None else self.cond.clone(),
             transformed=self.transformed,
+            log_jscale=(None if self.log_jscale is None
+                        else self.log_jscale.clone()),
         )
 
     def to(self, device) -> "StarBatch":
@@ -65,4 +72,6 @@ class StarBatch:
             theta=None if self.theta is None else self.theta.to(device),
             cond=None if self.cond is None else self.cond.to(device),
             transformed=self.transformed,
+            log_jscale=(None if self.log_jscale is None
+                        else self.log_jscale.to(device)),
         )

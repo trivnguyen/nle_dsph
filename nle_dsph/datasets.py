@@ -304,14 +304,41 @@ def prepare_test_dataloader(
 # calls. Measured 2026-10-07: 0.4 ms vs 17 ms per 4096-star batch.
 
 
+def _shard_log_jscale(vel: np.ndarray, num_stars: np.ndarray,
+                      log_rhalf_kpc: np.ndarray) -> np.ndarray:
+    """log10(R_h * sigma_3D) per galaxy of one shard, kpc km/s.
+
+    sigma_3D is the root-sum-square of the three per-component variances
+    (ddof = 0) of the galaxy's stored stars, the same statistic as the
+    simulators' `component_rss` acceptance cut.
+    """
+    starts = np.concatenate([[0], np.cumsum(num_stars)[:-1]])
+    counts = num_stars[:, None].astype(np.float64)
+    vel64 = vel.astype(np.float64)
+    mean = np.add.reduceat(vel64, starts, axis=0) / counts
+    mean_sq = np.add.reduceat(vel64 * vel64, starts, axis=0) / counts
+    sigma_3d = np.sqrt(np.clip(mean_sq - mean * mean, 0, None).sum(axis=1))
+    return log_rhalf_kpc + np.log10(sigma_3d)
+
+
 def read_datasets_f32(root, name, num_datasets, labels, cond_labels=None,
-                      init=0, ext='.h5'):
+                      init=0, ext='.h5', jscale_column=None,
+                      jscale_velocity_column=None):
     """Shard-wise float32 reader for the device path.
 
     Reads each shard once, casts to float32 immediately (the HDF5 files are
     float64) and writes into preallocated tensors, so the peak memory is the
     final footprint rather than two float64 copies of everything. Returns
     per-star `pos`/`vel` and per-galaxy `theta`/`cond`/`num_stars`.
+
+    With `jscale_column` (the HDF5 column holding log10 R_h in kpc, e.g.
+    'stellar_log_rhalf_kpc'; 'stellar_log_rstar_kpc' for a Plummer
+    tracer), it also returns per-galaxy `log_jscale` = log10(R_h * V),
+    the angular-momentum unit of `AddRotation`. V is the stored column
+    `jscale_velocity_column` (log10 km/s, e.g. the halo circular velocity
+    at R_h, 'dm_log_vcirc_rhalf_kms', a noiseless function of theta) or,
+    without it, sigma_3D of the galaxy's stored stars (~100 stars give
+    ~4% scatter).
     """
     if ext[0] != '.':
         ext = '.' + ext
@@ -341,6 +368,8 @@ def read_datasets_f32(root, name, num_datasets, labels, cond_labels=None,
     theta = torch.empty((G, len(labels)), dtype=torch.float32)
     cond = (torch.empty((G, len(cond_labels)), dtype=torch.float32)
             if cond_labels else None)
+    log_jscale = (torch.empty((G, 1), dtype=torch.float32)
+                  if jscale_column else None)
     num_stars = np.empty(G, dtype=np.int64)
 
     s = g = 0
@@ -349,16 +378,28 @@ def read_datasets_f32(root, name, num_datasets, labels, cond_labels=None,
             # Reason: the original path takes the first num_stars.sum() rows
             # of pos/vel; identical here, shard by shard.
             pos[s:s + n] = torch.from_numpy(f['pos'][:n].astype(np.float32))
-            vel[s:s + n] = torch.from_numpy(f['vel'][:n].astype(np.float32))
+            vel_shard = f['vel'][:n]
+            vel[s:s + n] = torch.from_numpy(vel_shard.astype(np.float32))
             theta[g:g + ng] = torch.from_numpy(np.column_stack(
                 [f[k][:] for k in labels]).astype(np.float32))
             if cond is not None:
                 cond[g:g + ng] = torch.from_numpy(np.column_stack(
                     [f[k][:] for k in cond_labels]).astype(np.float32))
             num_stars[g:g + ng] = f['num_stars'][:]
+            if log_jscale is not None and jscale_velocity_column:
+                shard_jscale = (f[jscale_column][:]
+                                + f[jscale_velocity_column][:])
+                log_jscale[g:g + ng, 0] = torch.from_numpy(
+                    shard_jscale.astype(np.float32))
+            elif log_jscale is not None:
+                shard_jscale = _shard_log_jscale(
+                    vel_shard, num_stars[g:g + ng], f[jscale_column][:])
+                log_jscale[g:g + ng, 0] = torch.from_numpy(
+                    shard_jscale.astype(np.float32))
         s += n
         g += ng
-    return dict(pos=pos, vel=vel, theta=theta, cond=cond, num_stars=num_stars)
+    return dict(pos=pos, vel=vel, theta=theta, cond=cond, num_stars=num_stars,
+                log_jscale=log_jscale)
 
 
 class DeviceStarBatches:
@@ -370,9 +411,10 @@ class DeviceStarBatches:
     """
 
     def __init__(self, pos, vel, theta_gal, cond_gal, gid, star_idx,
-                 batch_size, shuffle):
+                 batch_size, shuffle, jscale_gal=None):
         self.pos, self.vel = pos, vel
         self.theta_gal, self.cond_gal, self.gid = theta_gal, cond_gal, gid
+        self.jscale_gal = jscale_gal
         self.star_idx = star_idx
         self.batch_size = batch_size
         self.shuffle = shuffle
@@ -389,7 +431,9 @@ class DeviceStarBatches:
             g = self.gid[j].long()
             yield StarBatch(
                 pos=self.pos[j], vel=self.vel[j], theta=self.theta_gal[g],
-                cond=None if self.cond_gal is None else self.cond_gal[g])
+                cond=None if self.cond_gal is None else self.cond_gal[g],
+                log_jscale=(None if self.jscale_gal is None
+                            else self.jscale_gal[g]))
 
 
 class FixedStarBatches:
@@ -422,20 +466,27 @@ class FixedStarBatches:
 
 
 def _apply_pipeline_fixed(pipeline, pos, vel, theta, cond, seed,
-                          chunk=1_048_576):
-    """Run the observation pipeline once over a star set with a fixed seed."""
+                          chunk=1_048_576, log_jscale=None):
+    """Run the observation pipeline once over a star set with a fixed seed.
+
+    theta goes through the pipeline too: `AddRotation` appends the
+    labels it draws per star.
+    """
     parts = []
     with torch.random.fork_rng(devices=[pos.device] if pos.is_cuda else []):
         torch.manual_seed(seed)
         for a in range(0, pos.shape[0], chunk):
             sl = slice(a, a + chunk)
-            parts.append(pipeline(StarBatch(pos=pos[sl], vel=vel[sl])))
+            parts.append(pipeline(StarBatch(
+                pos=pos[sl], vel=vel[sl], theta=theta[sl],
+                log_jscale=None if log_jscale is None else log_jscale[sl])))
     out = StarBatch(
         pos=torch.cat([p.pos for p in parts]),
         vel=torch.cat([p.vel for p in parts]),
         vel_error=(None if parts[0].vel_error is None
                    else torch.cat([p.vel_error for p in parts])),
-        theta=theta, cond=cond, transformed=True)
+        theta=torch.cat([p.theta for p in parts]), cond=cond,
+        transformed=True)
     return out
 
 
@@ -492,6 +543,9 @@ def prepare_device_dataloaders(
     vel = data['vel'].to(device)
     theta_gal = data['theta'].to(device)
     cond_gal = None if data['cond'] is None else data['cond'].to(device)
+    jscale_gal = data.get('log_jscale', None)
+    if jscale_gal is not None:
+        jscale_gal = jscale_gal.to(device)
     gid = gid.to(torch.int32).to(device)
     train_idx = train_idx.to(device)
     val_idx = val_idx.to(device)
@@ -508,7 +562,10 @@ def prepare_device_dataloaders(
             norm_dict = compute_field_norm(
                 StarBatch(pos=pos[train_idx], vel=vel[train_idx],
                           theta=theta_gal[tg],
-                          cond=None if cond_gal is None else cond_gal[tg]),
+                          cond=None if cond_gal is None else cond_gal[tg],
+                          log_jscale=(
+                              None if jscale_gal is None
+                              else jscale_gal[gid[train_idx].long()])),
                 batch_size=norm_chunk, max_stars=norm_max_stars,
                 seed=seed, **pre_transform_kwargs)
         norm_dict = {k: [float(x) for x in v] for k, v in norm_dict.items()}
@@ -517,18 +574,19 @@ def prepare_device_dataloaders(
 
     train_loader = DeviceStarBatches(
         pos, vel, theta_gal, cond_gal, gid, train_idx, train_batch_size,
-        shuffle=True)
+        shuffle=True, jscale_gal=jscale_gal)
 
     gv = gid[val_idx].long()
     if deterministic_val:
         pipeline = build_transformation(**pre_transform_kwargs)
         val_batch = _apply_pipeline_fixed(
             pipeline, pos[val_idx], vel[val_idx], theta_gal[gv],
-            None if cond_gal is None else cond_gal[gv], seed=seed + 1)
+            None if cond_gal is None else cond_gal[gv], seed=seed + 1,
+            log_jscale=None if jscale_gal is None else jscale_gal[gv])
         val_loader = FixedStarBatches(val_batch, eval_batch_size)
     else:
         val_loader = DeviceStarBatches(
             pos, vel, theta_gal, cond_gal, gid, val_idx, eval_batch_size,
-            shuffle=False)
+            shuffle=False, jscale_gal=jscale_gal)
 
     return train_loader, val_loader, norm_dict

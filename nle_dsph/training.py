@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import socket
+import warnings
 from pathlib import Path
 from typing import Optional
 
@@ -18,7 +19,7 @@ from pytorch_lightning.callbacks import (
 )
 
 from nle_dsph import datasets
-from nle_dsph.nle import NLE, position_input
+from nle_dsph.nle import NLE
 
 
 def _wandb_server_reachable(timeout: float = 3.0) -> bool:
@@ -347,13 +348,22 @@ def create_model(
         The untrained NLE.
     """
     print("[Model] Creating NLE model...")
+    if 'position' in config.model:
+        position = config.model.position
+    else:
+        warnings.warn(
+            'config.model.condition_on_position, condition_on_radius and '
+            'condition_on_angle are deprecated. Set config.model.position.',
+            FutureWarning, stacklevel=2)
+        position = NLE._position_from_flags(config.model)
+
     context_embedding = config.model.get('context_embedding', None)
     if context_embedding is not None:
         context_embedding = context_embedding.to_dict()
 
     return NLE(
         norm_dict=norm_dict,
-        position=position_input(config.model),
+        position=position,
         condition_on_error=config.pre_transforms.get(
             'apply_uncertainty', True),
         flows_args=config.model.flows.to_dict(),

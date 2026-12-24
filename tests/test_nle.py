@@ -7,7 +7,7 @@ import numpy as np
 import pytorch_lightning as pl
 import torch
 
-from nle_dsph.nle import NLE, position_input
+from nle_dsph.nle import NLE
 from nle_dsph.transforms import StarBatch
 from run_tests import raises
 
@@ -16,6 +16,7 @@ NORM_DICT = {
     'vel_loc': [0.0], 'vel_scale': [10.0],
     'vel_error_loc': [1.0], 'vel_error_scale': [1.0],
     'theta_loc': [0.0, 0.0], 'theta_scale': [1.0, 1.0],
+    'cond_loc': [-0.5], 'cond_scale': [0.5],
 }
 FLOWS_ARGS = {'num_transforms': 1, 'hidden_features': (8,)}
 
@@ -28,31 +29,31 @@ def make_model(position):
 
 
 def make_batch(n_stars=16):
-    """Random stars with two theta labels."""
+    """Random stars with two theta labels and one cond."""
     generator = torch.Generator().manual_seed(1)
     return StarBatch(
         pos=torch.rand(n_stars, 2, generator=generator) + 0.1,
         vel=torch.randn(n_stars, 1, generator=generator),
         vel_error=torch.ones(n_stars, 1),
         theta=torch.randn(n_stars, 2, generator=generator),
+        cond=torch.full((n_stars, 1), -0.6),
     )
 
 
-def test_position_input_reads_old_flags():
+def test_old_flags_map_to_position():
     """The old flag combinations map to the four position inputs."""
-    assert position_input({}) == 'target'
-    assert position_input({'condition_on_position': True}) == 'xy'
-    assert position_input({'condition_on_position': True,
-                           'condition_on_radius': True}) == 'radius'
-    assert position_input({'condition_on_position': True,
-                           'condition_on_radius': True,
-                           'condition_on_angle': True}) == 'radius_angle'
-    assert position_input({'position': 'xy'}) == 'xy'
+    old_flags = {'condition_on_position': True}
+    assert NLE._position_from_flags({}) == 'target'
+    assert NLE._position_from_flags(old_flags) == 'xy'
+    old_flags['condition_on_radius'] = True
+    assert NLE._position_from_flags(old_flags) == 'radius'
+    old_flags['condition_on_angle'] = True
+    assert NLE._position_from_flags(old_flags) == 'radius_angle'
 
 
-def test_position_input_rejects_invalid_old_flags():
+def test_invalid_old_flags_are_rejected():
     """Radius without position is not a valid old combination."""
-    assert raises(ValueError, 'invalid', position_input,
+    assert raises(ValueError, 'invalid', NLE._position_from_flags,
                   {'condition_on_radius': True})
 
 
@@ -91,3 +92,9 @@ def test_checkpoint_with_old_flags_loads():
     batch = make_batch()
     assert np.allclose(loaded.log_prob(batch).numpy(),
                        model.log_prob(batch).numpy())
+
+
+def test_unknown_flow_setting_is_rejected():
+    """A misspelled flows_args key raises instead of being ignored."""
+    assert raises(TypeError, 'num_bin', NLE, norm_dict=NORM_DICT,
+                  flows_args={'num_bin': 4})

@@ -10,80 +10,6 @@ import zuko
 from nle_dsph.transforms import StarBatch
 from nle_dsph.utils import MLP, configure_optimizers, get_activation
 
-# How the sky position enters the model.
-POSITION_INPUTS = ('target', 'xy', 'radius', 'radius_angle')
-RADIUS_INPUTS = ('radius', 'radius_angle')
-
-# Old boolean settings (condition_on_position, condition_on_radius,
-# condition_on_angle) of earlier configs and checkpoints.
-_POSITION_FROM_FLAGS = {
-    (False, False, False): 'target',
-    (True, False, False): 'xy',
-    (True, True, False): 'radius',
-    (True, True, True): 'radius_angle',
-}
-_POSITION_FLAGS = (
-    'condition_on_position', 'condition_on_radius', 'condition_on_angle')
-
-
-def position_input(settings) -> str:
-    """Read the position input from model settings.
-
-    Args:
-        settings: Mapping with `position`, or with the old
-            `condition_on_position`, `condition_on_radius` and
-            `condition_on_angle` flags.
-
-    Returns:
-        One of `POSITION_INPUTS`.
-
-    Raises:
-        ValueError: If the old flags form an invalid combination.
-    """
-    if 'position' in settings:
-        return settings['position']
-    flags = tuple(bool(settings.get(name, False))
-                  for name in _POSITION_FLAGS)
-    if flags not in _POSITION_FROM_FLAGS:
-        raise ValueError(
-            f'invalid {dict(zip(_POSITION_FLAGS, flags))}')
-    return _POSITION_FROM_FLAGS[flags]
-
-
-def build_flow(
-    features: int,
-    context: int,
-    flow_type: str = 'spline',
-    num_transforms: int = 3,
-    hidden_features=(64, 64),
-    num_bins: int = 8,
-    activation: str = None,
-):
-    """Build a conditional zuko flow for p(target | context).
-
-    Args:
-        features: Dimension of the target.
-        context: Dimension of the context.
-        flow_type: 'spline' (NSF) or 'maf'.
-        num_transforms: Number of flow transforms.
-        hidden_features: Hidden layer sizes of each transform.
-        num_bins: Number of spline bins for `flow_type='spline'`.
-        activation: Activation name. None to use zuko default.
-
-    Returns:
-        The conditional zuko flow.
-    """
-    kwargs = dict(transforms=num_transforms, hidden_features=hidden_features)
-    if activation is not None:
-        kwargs['activation'] = get_activation(
-            activation, return_instance=False)
-
-    if flow_type == 'spline':
-        return zuko.flows.NSF(features, context, bins=num_bins, **kwargs)
-    if flow_type == 'maf':
-        return zuko.flows.MAF(features, context, **kwargs)
-    raise ValueError(f"Unknown flow_type: {flow_type!r} (use 'spline'/'maf')")
-
 
 class NLE(pl.LightningModule):
     """Conditional flow likelihood p(target | context) of one star.
@@ -101,7 +27,11 @@ class NLE(pl.LightningModule):
             `vel_error` in the context. False for a model trained on
             noiseless velocities, which takes batches with
             `vel_error=None`.
-        flows_args: Keyword arguments for `build_flow`.
+        flows_args: Settings of the conditional zuko flow:
+            'flow_type' ('spline' for NSF, the default, or 'maf'),
+            'num_transforms', 'num_bins' (spline only), 'activation'
+            (a name for `get_activation`). Other keys, such as
+            'hidden_features', are passed to the zuko flow.
         context_embedding_args: If given, keyword arguments of an MLP
             that embeds the context before the flow.
         optimizer_args: Optimizer config for `configure_optimizers`.
@@ -111,8 +41,23 @@ class NLE(pl.LightningModule):
             batches.
 
     Raises:
-        ValueError: If `position` is not one of `POSITION_INPUTS`.
+        ValueError: If `position` is not one of `POSITION_INPUTS`, or
+            `flows_args['flow_type']` is unknown.
     """
+
+    # Batch fields with a location and scale in norm_dict.
+    NORMALIZED_FIELDS = ('pos', 'vel', 'vel_error', 'theta', 'cond')
+    POSITION_INPUTS = ('target', 'xy', 'radius', 'radius_angle')
+    RADIUS_INPUTS = ('radius', 'radius_angle')
+
+    # Old boolean for backward compatibility
+    _POSITION_FLAGS = ('condition_on_position', 'condition_on_radius', 'condition_on_angle')
+    _POSITION_FROM_FLAGS = {
+        (False, False, False): 'target',
+        (True, False, False): 'xy',
+        (True, True, False): 'radius',
+        (True, True, True): 'radius_angle',
+    }
 
     def __init__(
         self,
@@ -126,9 +71,8 @@ class NLE(pl.LightningModule):
         pre_transforms=None,
     ):
         super().__init__()
-        if position not in POSITION_INPUTS:
-            raise ValueError(
-                f'position={position!r}, use one of {POSITION_INPUTS}')
+        if position not in self.POSITION_INPUTS:
+            raise ValueError(f'position={position!r}, use one of {self.POSITION_INPUTS}')
         self.norm_dict = norm_dict
         self.position = position
         self.condition_on_error = condition_on_error
@@ -140,12 +84,41 @@ class NLE(pl.LightningModule):
 
         self.save_hyperparameters(ignore=['pre_transforms'])
 
-        self._register_norm(norm_dict)
+        for field in self.NORMALIZED_FIELDS:
+            loc = torch.tensor(norm_dict[f'{field}_loc'], dtype=torch.float32)
+            scale = torch.tensor(norm_dict[f'{field}_scale'], dtype=torch.float32)
+            self.register_buffer(f'{field}_loc', loc)
+            self.register_buffer(f'{field}_scale', scale)
+
         self._setup_model()
 
     @classmethod
-    def load_from_checkpoint(cls, checkpoint_path, map_location=None,
-                             **kwargs):
+    def _position_from_flags(cls, settings) -> str:
+        """Position input equivalent to the old boolean flags.
+
+        For backward compatibility with old configs and checkpoints.
+
+        Args:
+            settings: Mapping with the old `condition_on_position`,
+                `condition_on_radius` and `condition_on_angle` flags.
+
+        Returns:
+            One of `POSITION_INPUTS`.
+
+        Raises:
+            ValueError: If the flags form an invalid combination.
+        """
+        flags = (
+            bool(settings.get('condition_on_position', False)),
+            bool(settings.get('condition_on_radius', False)),
+            bool(settings.get('condition_on_angle', False)),
+        )
+        if flags not in cls._POSITION_FROM_FLAGS:
+            raise ValueError(f'invalid old position flags {flags}')
+        return cls._POSITION_FROM_FLAGS[flags]
+
+    @classmethod
+    def load_from_checkpoint(cls, checkpoint_path, map_location=None, **kwargs):
         """Load a checkpoint, including ones saved with the old flags.
 
         Args:
@@ -156,85 +129,81 @@ class NLE(pl.LightningModule):
         Returns:
             The loaded `NLE`.
         """
-        checkpoint = torch.load(
-            checkpoint_path, map_location=map_location, weights_only=False)
+        checkpoint = torch.load(checkpoint_path, map_location=map_location, weights_only=False)
         hparams = checkpoint['hyper_parameters']
         if 'position' not in hparams:
-            hparams['position'] = position_input(hparams)
-            for name in _POSITION_FLAGS:
+            hparams['position'] = cls._position_from_flags(hparams)
+            for name in cls._POSITION_FLAGS:
                 hparams.pop(name, None)
         buffer = io.BytesIO()
         torch.save(checkpoint, buffer)
         buffer.seek(0)
-        return super().load_from_checkpoint(
-            buffer, map_location=map_location, **kwargs)
-
-    def _register_norm(self, norm_dict: dict):
-        self.has_cond = 'cond_loc' in norm_dict
-        fields = ['pos', 'vel', 'vel_error', 'theta']
-        if self.has_cond:
-            fields.append('cond')
-        for field in fields:
-            self.register_buffer(
-                f'{field}_loc',
-                torch.tensor(norm_dict[f'{field}_loc'], dtype=torch.float32))
-            self.register_buffer(
-                f'{field}_scale',
-                torch.tensor(norm_dict[f'{field}_scale'], dtype=torch.float32))
+        return super().load_from_checkpoint(buffer, map_location=map_location, **kwargs)
 
     def _setup_model(self):
         """Set up the field layout, optional context MLP, and flow."""
-        dims = {f: len(self.norm_dict[f'{f}_loc'])
-                for f in ('pos', 'vel', 'vel_error', 'theta')}
-        if self.has_cond:
-            dims['cond'] = len(self.norm_dict['cond_loc'])
-
-        # Context order: [pos], theta, [cond], [vel_error].
-        context = ['theta'] + (['cond'] if self.has_cond else [])
-        if self.condition_on_error:
-            context.append('vel_error')
         if self.position == 'target':
             self.target_fields = ['pos', 'vel']
-            self.context_fields = context
+            self.context_fields = ['theta', 'cond']
         else:
             self.target_fields = ['vel']
-            self.context_fields = ['pos'] + context
-        if self.position == 'radius':
-            dims['pos'] = 1
-        elif self.position == 'radius_angle':
-            dims['pos'] = 3
+            self.context_fields = ['pos', 'theta', 'cond']
+        if self.condition_on_error:
+            self.context_fields.append('vel_error')
 
-        target_size = sum(dims[f] for f in self.target_fields)
-        context_size = sum(dims[f] for f in self.context_fields)
+        target_size = sum(self._field_size(field) for field in self.target_fields)
+        context_size = sum(self._field_size(field) for field in self.context_fields)
 
         if self.context_embedding_args:
             args = dict(self.context_embedding_args)
-            act = get_activation(
-                args.pop('act_name', 'relu'), args.pop('act_args', None))
-            self.context_embedding = MLP(
-                input_size=context_size, act=act, **args)
+            act = get_activation(args.pop('act_name', 'relu'), args.pop('act_args', None))
+            self.context_embedding = MLP(input_size=context_size, act=act, **args)
             flow_context_size = self.context_embedding.output_size
-            n_ctx = sum(p.numel()
-                        for p in self.context_embedding.parameters())
-            print(f"[NLE] Context MLP {context_size} -> {flow_context_size} "
-                  f"with {n_ctx:,} parameters")
         else:
             self.context_embedding = nn.Identity()
             flow_context_size = context_size
 
-        self.flow = build_flow(
-            target_size, flow_context_size, **self.flows_args)
-        print(f"[NLE] Modeling p({','.join(self.target_fields)} | "
-              f"{','.join(self.context_fields)})")
+        args = dict(self.flows_args)
+        flow_type = args.pop('flow_type', 'spline')
+        num_bins = args.pop('num_bins', None)
+        if 'num_transforms' in args:
+            args['transforms'] = args.pop('num_transforms')
+        activation = args.pop('activation', None)
+        if activation is not None:
+            args['activation'] = get_activation(activation, return_instance=False)
+        if flow_type == 'spline':
+            if num_bins is not None:
+                args['bins'] = num_bins
+            self.flow = zuko.flows.NSF(target_size, flow_context_size, **args)
+        elif flow_type == 'maf':
+            self.flow = zuko.flows.MAF(target_size, flow_context_size, **args)
+        else:
+            raise ValueError(f"Unknown flow_type: {flow_type!r} (use 'spline'/'maf')")
+
+        if self.context_embedding_args:
+            n_ctx = sum(p.numel() for p in self.context_embedding.parameters())
+            print(f"[NLE] Context MLP {context_size} -> {flow_context_size} "
+                  f"with {n_ctx:,} parameters")
+        target_names = ','.join(self.target_fields)
+        context_names = ','.join(self.context_fields)
+        print(f"[NLE] Modeling p({target_names} | {context_names})")
         n_flow = sum(p.numel() for p in self.flow.parameters())
         print(f"[NLE] Flow built with {n_flow:,} parameters")
+
+    def _field_size(self, field: str) -> int:
+        """Number of columns of `field` as it enters the flow."""
+        if field == 'pos' and self.position == 'radius':
+            return 1  # log10 R
+        if field == 'pos' and self.position == 'radius_angle':
+            return 3  # log10 R, X/R, Y/R
+        return len(self.norm_dict[f'{field}_loc'])
 
     def _normalize(self, batch: StarBatch) -> StarBatch:
         """Normalize every present field to the training scale."""
         def norm(field, value):
             if value is None:
                 return None
-            if field == 'pos' and self.position in RADIUS_INPUTS:
+            if field == 'pos' and self.position in self.RADIUS_INPUTS:
                 # Fixed scaling of log10(R / kpc), not from norm_dict.
                 radius = value.norm(dim=1, keepdim=True)
                 log_r = torch.log10(radius + 1e-6)
@@ -242,15 +211,16 @@ class NLE(pl.LightningModule):
                     return (log_r + 1.0) / 1.0
                 direction = value / radius.clamp_min(1e-12)
                 return torch.cat([(log_r + 1.0) / 1.0, direction], dim=1)
-            return (value - getattr(self, f'{field}_loc')) / getattr(
-                self, f'{field}_scale')
+            loc = getattr(self, f'{field}_loc')
+            scale = getattr(self, f'{field}_scale')
+            return (value - loc) / scale
 
         return StarBatch(
             pos=norm('pos', batch.pos),
             vel=norm('vel', batch.vel),
             vel_error=norm('vel_error', batch.vel_error),
             theta=norm('theta', batch.theta),
-            cond=norm('cond', batch.cond) if self.has_cond else None,
+            cond=norm('cond', batch.cond),
         )
 
     def _assemble(self, batch: StarBatch, fields) -> torch.Tensor:
@@ -265,8 +235,7 @@ class NLE(pl.LightningModule):
     def _flow_log_prob(self, norm_batch: StarBatch) -> torch.Tensor:
         """log p(target | context) for a normalized StarBatch."""
         target = self._assemble(norm_batch, self.target_fields)
-        context = self.context_embedding(
-            self._assemble(norm_batch, self.context_fields))
+        context = self.context_embedding(self._assemble(norm_batch, self.context_fields))
         return self.flow(context).log_prob(target)
 
     def _prepare_batch(self, batch: StarBatch) -> StarBatch:
@@ -279,31 +248,29 @@ class NLE(pl.LightningModule):
         return self._normalize(batch)
 
     def training_step(self, batch, batch_idx):
-        """Pytorch Lightning training step. Train on the flow log-likelihood.
-        Each batch is first past through the transformation pipeline """
+        """Lightning training step on the negative log-likelihood.
+
+        Each batch is first passed through the transformation pipeline.
+        """
         loss = -self._flow_log_prob(self._prepare_batch(batch)).mean()
-        self.log(
-            'train/loss', loss, on_step=True, on_epoch=True, prog_bar=True,
-            logger=True, batch_size=batch.pos.shape[0], sync_dist=True)
+        self.log('train/loss', loss, on_step=True, on_epoch=True, prog_bar=True, logger=True,
+                 batch_size=batch.pos.shape[0], sync_dist=True)
         return loss
 
     def validation_step(self, batch, batch_idx):
-        """Pytorch Lightning validation step. Evaluate on the flow log-likelihood.
-        Each batch is first past through the transformation pipeline """
+        """Lightning validation step on the negative log-likelihood.
+
+        Each batch is first passed through the transformation pipeline.
+        """
         with torch.autocast(device_type=self.device.type, enabled=False):
             loss = -self._flow_log_prob(self._prepare_batch(batch)).mean()
-        self.log(
-            'val/loss', loss, on_step=False, on_epoch=True, prog_bar=True,
-            logger=True, batch_size=batch.pos.shape[0], sync_dist=True)
+        self.log('val/loss', loss, on_step=False, on_epoch=True, prog_bar=True, logger=True,
+                 batch_size=batch.pos.shape[0], sync_dist=True)
         return loss
 
     def configure_optimizers(self):
-        """Pytorch Lighting function for initializing the optimizer and LR scheduler."""
-        return configure_optimizers(
-            self.parameters(), self.optimizer_args, self.scheduler_args)
-
-    def transfer_batch_to_device(self, batch, device, dataloader_idx):
-        return batch.to(device)
+        """Lightning hook: build the optimizer and LR scheduler."""
+        return configure_optimizers(self.parameters(), self.optimizer_args, self.scheduler_args)
 
     @torch.no_grad()
     def log_prob(self, batch: StarBatch) -> torch.Tensor:
@@ -333,13 +300,10 @@ class NLE(pl.LightningModule):
         """
         self.eval()
         norm_batch = self._normalize(batch.to(self.device))
-        context = self.context_embedding(
-            self._assemble(norm_batch, self.context_fields))
+        context = self.context_embedding(self._assemble(norm_batch, self.context_fields))
         samples = self.flow(context).sample((num_samples,))
 
-        loc = torch.cat(
-            [getattr(self, f'{f}_loc') for f in self.target_fields])
-        scale = torch.cat(
-            [getattr(self, f'{f}_scale') for f in self.target_fields])
+        loc = torch.cat([getattr(self, f'{f}_loc') for f in self.target_fields])
+        scale = torch.cat([getattr(self, f'{f}_scale') for f in self.target_fields])
         samples = samples * scale + loc
         return samples.transpose(0, 1)

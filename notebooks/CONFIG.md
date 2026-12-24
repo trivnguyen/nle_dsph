@@ -44,15 +44,17 @@ order, so a saved posterior is tied to it.
 | `save_top_k` | how many best-val checkpoints to keep |
 | `patience` | stop after this many validations (not epochs) with no improvement |
 
-**Model.** Two flags set what the flow models:
+**Model.** `model.position` sets how the sky position enters:
 
-| `condition_on_position` | `condition_on_radius` | the model is |
-|---|---|---|
-| `False` | (ignored) | `p(x, y, v \| theta, ...)` |
-| `True` | `False` | `p(v \| x, y, theta, ...)` |
-| `True` | `True` | `p(v \| log10 R, theta, ...)` |
+| `position` | the model is |
+|---|---|
+| `'target'` | `p(x, y, v \| theta, ...)` |
+| `'xy'` | `p(v \| x, y, theta, ...)` |
+| `'radius'` | `p(v \| log10 R, theta, ...)` |
+| `'radius_angle'` | `p(v \| log10 R, X/R, Y/R, theta, ...)` |
 
-`condition_on_radius=True` requires `condition_on_position=True`.
+Configs and checkpoints with the old `condition_on_position`,
+`condition_on_radius` and `condition_on_angle` flags are still read.
 
 Conditioning on position makes the likelihood independent of any
 position-only selection function. Conditioning on `R` also builds in

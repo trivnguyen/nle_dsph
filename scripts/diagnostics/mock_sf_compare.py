@@ -140,8 +140,8 @@ def main():
         models['joint'] = NLE.load_from_checkpoint(
             best_checkpoint(a.joint), map_location=dev,
             pre_transforms=None).eval()
-        assert not models['joint'].condition_on_position
-    assert models['los'].condition_on_position
+        assert models['joint'].position == 'target'
+    assert models['los'].position != 'target'
 
     meta = kio.load_meta('draco_1')
     rhalf = float(meta.rhalf_kpc.value)

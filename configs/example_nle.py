@@ -43,7 +43,7 @@ def get_config():
 
     # Velocity is always modeled. False: p(x, y, v | theta, err).
     # True: p(v | x, y, theta, err) (all sky position becomes context).
-    model.condition_on_position = False
+    model.position = 'target'
 
     # Conditional normalizing flow p(target | context).
     model.flows = ConfigDict()

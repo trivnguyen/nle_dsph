@@ -1,5 +1,7 @@
 """Neural likelihood estimator for single stars."""
 
+import io
+
 import pytorch_lightning as pl
 import torch
 import torch.nn as nn
@@ -7,6 +9,45 @@ import zuko
 
 from nle_dsph.transforms import StarBatch
 from nle_dsph.utils import MLP, configure_optimizers, get_activation
+
+# How the sky position enters the model.
+POSITION_INPUTS = ('target', 'xy', 'radius', 'radius_angle')
+RADIUS_INPUTS = ('radius', 'radius_angle')
+
+# Old boolean settings (condition_on_position, condition_on_radius,
+# condition_on_angle) of earlier configs and checkpoints.
+_POSITION_FROM_FLAGS = {
+    (False, False, False): 'target',
+    (True, False, False): 'xy',
+    (True, True, False): 'radius',
+    (True, True, True): 'radius_angle',
+}
+_POSITION_FLAGS = (
+    'condition_on_position', 'condition_on_radius', 'condition_on_angle')
+
+
+def position_input(settings) -> str:
+    """Read the position input from model settings.
+
+    Args:
+        settings: Mapping with `position`, or with the old
+            `condition_on_position`, `condition_on_radius` and
+            `condition_on_angle` flags.
+
+    Returns:
+        One of `POSITION_INPUTS`.
+
+    Raises:
+        ValueError: If the old flags form an invalid combination.
+    """
+    if 'position' in settings:
+        return settings['position']
+    flags = tuple(bool(settings.get(name, False))
+                  for name in _POSITION_FLAGS)
+    if flags not in _POSITION_FROM_FLAGS:
+        raise ValueError(
+            f'invalid {dict(zip(_POSITION_FLAGS, flags))}')
+    return _POSITION_FROM_FLAGS[flags]
 
 
 def build_flow(
@@ -50,11 +91,12 @@ class NLE(pl.LightningModule):
     Args:
         norm_dict: Normalization dictionary from
             `transforms.compute_field_norm`.
-        condition_on_position: If True, model
-            p(v | x, y, theta, cond, err), else
-            p(x, y, v | theta, cond, err).
-        condition_on_radius: Requires `condition_on_position`. If True,
-            model p(v | log10 R, theta, cond, err).
+        position: How the sky position enters, one of
+            `POSITION_INPUTS`:
+            'target': p(x, y, v | theta, cond, err).
+            'xy': p(v | x, y, theta, cond, err).
+            'radius': p(v | log10 R, theta, cond, err).
+            'radius_angle': p(v | log10 R, X/R, Y/R, theta, cond, err).
         condition_on_error: Include the velocity uncertainty
             `vel_error` in the context. False for a model trained on
             noiseless velocities, which takes batches with
@@ -67,40 +109,29 @@ class NLE(pl.LightningModule):
             `configure_optimizers`.
         pre_transforms: Augmentation pipeline applied to raw training
             batches.
-        condition_on_angle: Requires `condition_on_radius`. If True,
-            model p(v | log10 R, X/R, Y/R, theta, cond, err).
 
     Raises:
-        ValueError: If `condition_on_radius` is set without
-            `condition_on_position`, or `condition_on_angle` without
-            `condition_on_radius`.
+        ValueError: If `position` is not one of `POSITION_INPUTS`.
     """
 
     def __init__(
         self,
         norm_dict: dict,
-        condition_on_position: bool = False,
-        condition_on_radius: bool = False,
+        position: str = 'target',
         condition_on_error: bool = True,
         flows_args: dict = None,
         context_embedding_args: dict = None,
         optimizer_args: dict = None,
         scheduler_args: dict = None,
         pre_transforms=None,
-        condition_on_angle: bool = False,
     ):
         super().__init__()
+        if position not in POSITION_INPUTS:
+            raise ValueError(
+                f'position={position!r}, use one of {POSITION_INPUTS}')
         self.norm_dict = norm_dict
-        self.condition_on_position = condition_on_position
-        self.condition_on_radius = condition_on_radius
-        self.condition_on_angle = condition_on_angle
+        self.position = position
         self.condition_on_error = condition_on_error
-        if condition_on_radius and not condition_on_position:
-            raise ValueError('condition_on_radius requires '
-                             'condition_on_position=True')
-        if condition_on_angle and not condition_on_radius:
-            raise ValueError('condition_on_angle requires '
-                             'condition_on_radius=True')
         self.flows_args = flows_args or {}
         self.context_embedding_args = context_embedding_args
         self.optimizer_args = optimizer_args or {}
@@ -111,6 +142,32 @@ class NLE(pl.LightningModule):
 
         self._register_norm(norm_dict)
         self._setup_model()
+
+    @classmethod
+    def load_from_checkpoint(cls, checkpoint_path, map_location=None,
+                             **kwargs):
+        """Load a checkpoint, including ones saved with the old flags.
+
+        Args:
+            checkpoint_path: Path to a Lightning checkpoint.
+            map_location: Passed to `torch.load`.
+            **kwargs: Passed to Lightning's `load_from_checkpoint`.
+
+        Returns:
+            The loaded `NLE`.
+        """
+        checkpoint = torch.load(
+            checkpoint_path, map_location=map_location, weights_only=False)
+        hparams = checkpoint['hyper_parameters']
+        if 'position' not in hparams:
+            hparams['position'] = position_input(hparams)
+            for name in _POSITION_FLAGS:
+                hparams.pop(name, None)
+        buffer = io.BytesIO()
+        torch.save(checkpoint, buffer)
+        buffer.seek(0)
+        return super().load_from_checkpoint(
+            buffer, map_location=map_location, **kwargs)
 
     def _register_norm(self, norm_dict: dict):
         self.has_cond = 'cond_loc' in norm_dict
@@ -136,14 +193,16 @@ class NLE(pl.LightningModule):
         context = ['theta'] + (['cond'] if self.has_cond else [])
         if self.condition_on_error:
             context.append('vel_error')
-        if self.condition_on_position:
-            self.target_fields = ['vel']
-            self.context_fields = ['pos'] + context
-            if self.condition_on_radius:
-                dims['pos'] = 3 if self.condition_on_angle else 1
-        else:
+        if self.position == 'target':
             self.target_fields = ['pos', 'vel']
             self.context_fields = context
+        else:
+            self.target_fields = ['vel']
+            self.context_fields = ['pos'] + context
+        if self.position == 'radius':
+            dims['pos'] = 1
+        elif self.position == 'radius_angle':
+            dims['pos'] = 3
 
         target_size = sum(dims[f] for f in self.target_fields)
         context_size = sum(dims[f] for f in self.context_fields)
@@ -175,11 +234,11 @@ class NLE(pl.LightningModule):
         def norm(field, value):
             if value is None:
                 return None
-            if field == 'pos' and self.condition_on_radius:
+            if field == 'pos' and self.position in RADIUS_INPUTS:
                 # Fixed scaling of log10(R / kpc), not from norm_dict.
                 radius = value.norm(dim=1, keepdim=True)
                 log_r = torch.log10(radius + 1e-6)
-                if not self.condition_on_angle:
+                if self.position == 'radius':
                     return (log_r + 1.0) / 1.0
                 direction = value / radius.clamp_min(1e-12)
                 return torch.cat([(log_r + 1.0) / 1.0, direction], dim=1)
@@ -220,6 +279,8 @@ class NLE(pl.LightningModule):
         return self._normalize(batch)
 
     def training_step(self, batch, batch_idx):
+        """Pytorch Lightning training step. Train on the flow log-likelihood.
+        Each batch is first past through the transformation pipeline """
         loss = -self._flow_log_prob(self._prepare_batch(batch)).mean()
         self.log(
             'train/loss', loss, on_step=True, on_epoch=True, prog_bar=True,
@@ -227,7 +288,8 @@ class NLE(pl.LightningModule):
         return loss
 
     def validation_step(self, batch, batch_idx):
-        # Validation loss in fp32, whatever the training precision.
+        """Pytorch Lightning validation step. Evaluate on the flow log-likelihood.
+        Each batch is first past through the transformation pipeline """
         with torch.autocast(device_type=self.device.type, enabled=False):
             loss = -self._flow_log_prob(self._prepare_batch(batch)).mean()
         self.log(
@@ -236,7 +298,7 @@ class NLE(pl.LightningModule):
         return loss
 
     def configure_optimizers(self):
-        """Initialize optimizer and LR scheduler."""
+        """Pytorch Lighting function for initializing the optimizer and LR scheduler."""
         return configure_optimizers(
             self.parameters(), self.optimizer_args, self.scheduler_args)
 
@@ -245,9 +307,8 @@ class NLE(pl.LightningModule):
 
     @torch.no_grad()
     def log_prob(self, batch: StarBatch) -> torch.Tensor:
-        """log p(observables | theta, cond) for an unnormalized batch.
-
-        No augmentation is applied.
+        """log p(observables | theta, cond) for an unnormalized batch
+        with no data augmentation applied.
 
         Args:
             batch: `pos`, `vel`, `vel_error`, `theta` and `cond`, one

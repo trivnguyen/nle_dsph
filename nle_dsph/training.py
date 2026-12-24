@@ -18,7 +18,7 @@ from pytorch_lightning.callbacks import (
 )
 
 from nle_dsph import datasets
-from nle_dsph.nle import NLE
+from nle_dsph.nle import NLE, position_input
 
 
 def _wandb_server_reachable(timeout: float = 3.0) -> bool:
@@ -353,9 +353,7 @@ def create_model(
 
     return NLE(
         norm_dict=norm_dict,
-        condition_on_position=config.model.get('condition_on_position', False),
-        condition_on_radius=config.model.get('condition_on_radius', False),
-        condition_on_angle=config.model.get('condition_on_angle', False),
+        position=position_input(config.model),
         condition_on_error=config.pre_transforms.get(
             'apply_uncertainty', True),
         flows_args=config.model.flows.to_dict(),

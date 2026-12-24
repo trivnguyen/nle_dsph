@@ -11,7 +11,7 @@ import pytorch_lightning as pl
 import torch
 
 from nle_dsph import training
-from nle_dsph.nle import NLE
+from nle_dsph.nle import NLE, RADIUS_INPUTS
 from nle_dsph.profiles import log_rho_150
 from nle_dsph.transforms import StarBatch, build_transformation
 
@@ -365,14 +365,15 @@ def galaxy_log_prob(model, obs, theta, v_sys=0.0, log_rstar=None):
             model: radii under a position model, or `use='position'`
             with `R_proj_kpc` set under a radius model.
     """
-    if obs.use == 'radius' and not model.condition_on_radius:
+    radius_model = model.position in RADIUS_INPUTS
+    if obs.use == 'radius' and not radius_model:
         raise ValueError(
-            f'{obs.name} supplies projected radii, but this model is '
-            'not radius-conditioned (condition_on_radius=False) and '
-            'needs sky positions. Build the Observation with pos_kpc, '
-            "or use='position' if you have both")
+            f'{obs.name} supplies projected radii, but this model '
+            f'(position={model.position!r}) needs sky positions. Build '
+            "the Observation with pos_kpc, or use='position' if you "
+            'have both')
 
-    if (model.condition_on_radius and obs.use == 'position'
+    if (radius_model and obs.use == 'position'
             and obs.R_proj_kpc is not None):
         raise ValueError(
             f'{obs.name} is radius-conditioned but was built with '

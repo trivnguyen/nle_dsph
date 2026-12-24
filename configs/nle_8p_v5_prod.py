@@ -38,8 +38,7 @@ def get_config():
     config.save_top_k = 3
 
     config.model = model = ConfigDict()
-    model.condition_on_position = True
-    model.condition_on_radius = True
+    model.position = 'radius'
     model.flows = ConfigDict()
     model.flows.flow_type = 'spline'
     model.flows.num_transforms = 4

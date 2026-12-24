@@ -82,17 +82,12 @@ def get_config():
     # Model
     config.model = model = ConfigDict()
 
-    # condition_on_position (pos) and condition_on_radius (rad) set
-    # what the flow models:
-    #
-    #   pos    rad        model
-    #   False  (ignored)  p(x, y, v | theta, ...)
-    #   True   False      p(v | x, y, theta, ...)
-    #   True   True       p(v | log10 R, theta, ...)
-    #
-    # condition_on_radius=True requires condition_on_position=True.
-    model.condition_on_position = True
-    model.condition_on_radius = True
+    # How the sky position enters the model:
+    #   'target'        p(x, y, v | theta, ...)
+    #   'xy'            p(v | x, y, theta, ...)
+    #   'radius'        p(v | log10 R, theta, ...)
+    #   'radius_angle'  p(v | log10 R, X/R, Y/R, theta, ...)
+    model.position = 'radius'
 
     # Conditional normalizing flow.
     model.flows = ConfigDict()

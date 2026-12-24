@@ -84,10 +84,10 @@ def test_model_positions_passes_positions_through():
 
 
 class _FakeModel:
-    """Stand-in model with only the `condition_on_radius` flag."""
+    """Stand-in model with only the `position` setting."""
 
-    def __init__(self, condition_on_radius):
-        self.condition_on_radius = condition_on_radius
+    def __init__(self, position):
+        self.position = position
 
 
 def test_radius_model_refuses_position_when_a_radius_was_measured():
@@ -96,7 +96,7 @@ def test_radius_model_refuses_position_when_a_radius_was_measured():
 
     obs = Observation(pos_kpc=POS, R_proj_kpc=RADII, use='position', **BASE)
     assert raises(ValueError, 'ignore your measured', galaxy_log_prob,
-                  _FakeModel(condition_on_radius=True), obs,
+                  _FakeModel(position='radius'), obs,
                   np.zeros((1, 7)))
 
 
@@ -106,7 +106,7 @@ def test_radius_model_accepts_positions_when_no_radius_was_measured():
 
     obs = Observation(pos_kpc=POS, **BASE)
     try:
-        galaxy_log_prob(_FakeModel(condition_on_radius=True), obs,
+        galaxy_log_prob(_FakeModel(position='radius'), obs,
                         np.zeros((1, 7)))
     except ValueError as error:          # the geometry guard fired
         raise AssertionError(f'should have been allowed: {error}')
@@ -119,5 +119,5 @@ def test_position_model_still_refuses_a_radius_only_observation():
 
     obs = Observation(R_proj_kpc=RADII, **BASE)
     assert raises(ValueError, 'needs sky positions', galaxy_log_prob,
-                  _FakeModel(condition_on_radius=False), obs,
+                  _FakeModel(position='xy'), obs,
                   np.zeros((1, 7)))

@@ -41,8 +41,7 @@ def get_config(arm='noisy'):
         config.pre_transforms.uncertainty_args = None
     if arm == 'joint':
         # Sky position modeled, not conditioned on.
-        config.model.condition_on_position = False
-        config.model.condition_on_radius = False
+        config.model.position = 'target'
 
     config.scheduler.decay_steps = 30_000
     config.scheduler.warmup_steps = 1_000

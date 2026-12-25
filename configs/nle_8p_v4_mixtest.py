@@ -8,7 +8,7 @@
 `v3d` models p(v_los, v_x, v_y | ...) with all three components.
 The line-of-sight-only model is `nle_8p_v4_errtest.py:noisy`. All
 three use the errtest settings and the same error distribution per
-component. Test: diagnostics/coverage_test.py --mode mixed.
+component.
 """
 
 from configs.nle_8p_v4_errtest import get_config as _errtest

@@ -11,7 +11,7 @@ Arms:
 Every arm: 2 shards (~200k galaxies, 20M stars), the architecture of
 nle_8p_v4_prod.py, batch 16384, 30k steps, the same data seed and
 galaxy split. Convolving `clean` with N(0, sigma_v^2) should
-reproduce `noisy` (diagnostics/check_error_convolution.py).
+reproduce `noisy`.
 """
 
 from configs.nle_8p_v4_prod import get_config as _prod

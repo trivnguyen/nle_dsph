@@ -1,5 +1,5 @@
 #!/bin/bash
-# train_npe.sbatch — SLURM job script for train_nle.py on Trillium (SciNet).
+# train_nle.sbatch — SLURM job script for train_nle.py on Trillium (SciNet).
 #
 # Normally launched via ./submit.sh <config.py>; can also run directly:
 #   sbatch train_npe.sbatch configs/train_8params.py

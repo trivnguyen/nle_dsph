@@ -4,7 +4,6 @@ import numpy as np
 
 from nle_dsph.inference.profiles import log_rho_150, zhao_logrho
 from run_tests import close
-from scripts.diagnostics.profiles import zhao_slope
 
 
 def test_density_equals_rho0_at_the_scale_radius():
@@ -16,29 +15,6 @@ def test_density_equals_rho0_at_the_scale_radius():
 
     expected = log_rho0 + (gamma - beta) / alpha * np.log10(2.0)
     assert close(got, expected, rel=1e-9), (got, expected)
-
-
-def test_slope_runs_from_minus_gamma_to_minus_beta():
-    """The log slope tends to -gamma inside and -beta outside."""
-    gamma, beta = 0.7, 4.5
-    theta = np.array([[1.0, beta, gamma, 0.0]])
-
-    inner, outer = zhao_slope(theta, np.array([1e-8, 1e8]))[0]
-
-    assert close(inner, -gamma, abs_=1e-6), inner
-    assert close(outer, -beta, abs_=1e-6), outer
-
-
-def test_slope_matches_numerical_derivative_of_log_density():
-    """zhao_slope equals d ln rho / d ln r of zhao_logrho."""
-    theta = np.array([[1.3, 3.6, 1.1, -0.2, 6.5]])
-    r, h = 0.4, 1e-5
-
-    log_rho = zhao_logrho(theta, np.array([r * np.exp(-h), r * np.exp(h)]))
-    numerical = np.log(10) * (log_rho[0, 1] - log_rho[0, 0]) / (2 * h)
-    analytic = zhao_slope(theta, np.array([r]))[0, 0]
-
-    assert close(analytic, numerical, rel=1e-5), (analytic, numerical)
 
 
 def test_log_rho_150_agrees_with_zhao_logrho_at_150_pc():

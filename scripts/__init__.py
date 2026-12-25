@@ -1,1 +1,1 @@
-"""Command-line entry points and batch diagnostics."""
+"""Command-line entry points."""

@@ -10,8 +10,7 @@ import torch
 from nle_dsph.data import StarBatch
 from nle_dsph.data.loaders import prepare_dataloaders
 from nle_dsph.data.readers import read_dataset_arrays, read_dataset_tensors
-from run_tests import close, raises
-from scripts.add_sigma3d_column import log_sigma_3d
+from run_tests import raises
 
 LABELS = ('dm_alpha', 'dm_gamma')
 COND_LABELS = ('stellar_log_rstar_kpc',)
@@ -102,20 +101,6 @@ def test_cat_undoes_slicing():
     assert torch.equal(joined.pos, batch.pos)
     assert torch.equal(joined.theta, batch.theta)
     assert joined.cond is None
-
-
-def test_log_sigma_3d_matches_numpy():
-    """log_sigma_3d is the per-galaxy root-sum-square of np.var."""
-    rng = np.random.default_rng(0)
-    num_stars = np.array([50, 120, 7])
-    vel = rng.normal(0.0, [3.0, 5.0, 8.0], size=(num_stars.sum(), 3))
-
-    got = log_sigma_3d(vel, num_stars)
-
-    starts = np.concatenate([[0], np.cumsum(num_stars)[:-1]])
-    for galaxy, (start, count) in enumerate(zip(starts, num_stars)):
-        sigma = np.sqrt(np.var(vel[start:start + count], axis=0).sum())
-        assert close(got[galaxy], np.log10(sigma), rel=1e-10)
 
 
 def test_split_never_puts_one_galaxy_in_both_sets():

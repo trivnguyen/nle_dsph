@@ -1,4 +1,9 @@
-"""Training script for Neural Likelihood Estimation (NLE)."""
+"""Train an NLE, with the steps of `nle_dsph.api.train` spelled out.
+
+    python scripts/train_nle.py --config configs/nle_8p_v4.py
+    python scripts/train_nle.py --config configs/nle_8p_v4.py \
+        --config.num_steps=50000
+"""
 
 import os
 import sys
@@ -10,23 +15,28 @@ os.environ.setdefault('WANDB_DATA_DIR',
 # Repo root on the path until the package is pip-installed.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import warnings
-warnings.filterwarnings("ignore", category=UserWarning)
+import warnings  # noqa: E402
+warnings.filterwarnings('ignore', category=UserWarning)
 
-import wandb
-import ml_collections
-import pytorch_lightning as pl
-from pytorch_lightning.utilities.model_summary import summarize
-import torch
-from absl import flags
-from ml_collections import config_flags
+import ml_collections  # noqa: E402
+import pytorch_lightning as pl  # noqa: E402
+import torch  # noqa: E402
+import wandb  # noqa: E402
+from absl import flags  # noqa: E402
+from ml_collections import config_flags  # noqa: E402
+from pytorch_lightning.utilities.model_summary import summarize  # noqa: E402
 
-from nle_dsph import training
-from nle_dsph.transforms import build_transformation
+from nle_dsph import training  # noqa: E402
+from nle_dsph.transforms import build_transformation  # noqa: E402
 
 
-def main(config: ml_collections.ConfigDict, config_path: str = None):
-    """Train the NLE model with wandb logging."""
+def main(config: ml_collections.ConfigDict, config_path: str = None) -> None:
+    """Train an NLE from `config`, logging to wandb.
+
+    Args:
+        config: Training config.
+        config_path: Path to the config file.
+    """
     wandb_logger, project_dir = training.create_wandb_logger(config, tag='nle')
     training.save_config_snapshot(config, project_dir, config_path)
     checkpoint_path, norm_dict = training.resume_checkpoint(config, project_dir)
@@ -59,12 +69,12 @@ def main(config: ml_collections.ConfigDict, config_path: str = None):
     print('[WandB] Finished')
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     FLAGS = flags.FLAGS
     config_flags.DEFINE_config_file(
-        "config",
+        'config',
         None,
-        "File path to the training hyperparameter configuration.",
+        'File path to the training hyperparameter configuration.',
         lock_config=True,
     )
     FLAGS(sys.argv)

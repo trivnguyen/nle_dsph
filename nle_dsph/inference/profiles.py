@@ -9,12 +9,12 @@ ZHAO_LABELS = ('dm_alpha', 'dm_beta', 'dm_gamma', 'dm_log_rdm', 'dm_log_rho0')
 
 
 def zhao_logrho(theta, r_kpc):
-    """log10 of the Zhao density, Msun kpc^-3.
+    """log10 of the Zhao density [Msun kpc^-3].
 
     Args:
         theta: (n_samples, >=5) array whose first five columns are
             alpha, beta, gamma, log10 r_dm [kpc], log10 rho0.
-        r_kpc: (n_radii,) radii in kpc.
+        r_kpc: (n_radii,) radii [kpc].
 
     Returns:
         (n_samples, n_radii) array of log10 rho.
@@ -36,7 +36,7 @@ def zhao_logrho(theta, r_kpc):
 
 
 def log_rho_150(theta, log_rstar):
-    """log10 of the Zhao density at 150 pc, Msun kpc^-3.
+    """log10 of the Zhao density at 150 pc [Msun kpc^-3].
 
     Args:
         theta: (n_samples, >=5) array in label space, whose first five

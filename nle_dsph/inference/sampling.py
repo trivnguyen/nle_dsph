@@ -17,8 +17,8 @@ def sample_posterior(model, obs, prior, labels, fit_v_sys=True,
 
     Args:
         model: Trained NLE.
-        obs: The observed galaxy.
-        prior: A `pocomc.Prior` over [labels..., v_sys, log_rstar],
+        obs: `Observation` of the galaxy.
+        prior: `pocomc.Prior` over [labels..., v_sys, log_rstar],
             with `v_sys` only if `fit_v_sys` and `log_rstar` only if
             `sample_log_rstar`.
         labels: Label names, in the model's order.
@@ -30,13 +30,13 @@ def sample_posterior(model, obs, prior, labels, fit_v_sys=True,
         n_total: Posterior samples drawn, also pocomc's `n_evidence`.
         seed: pocomc's random state.
         progress: Show the pocomc progress bar.
-        pool: Optional worker pool.
+        pool: Worker pool of pocomc, or None.
 
     Returns:
-        Dict with `posterior` (N, n_labels + 1) in label units with
+        Dict of `posterior` (N, n_labels + 1) in label units with
         log_rstar last, `labels` naming those columns, `nuisance`
-        (N, 1) holding v_sys in km/s, `nuisance_labels`,
-        `log_evidence`, `log_evidence_err` and `sampler_stats`.
+        (N, 1) v_sys [km/s], `nuisance_labels`, `log_evidence`,
+        `log_evidence_err` and `sampler_stats`.
 
     Raises:
         ValueError: If `prior.dim` does not match these columns.
@@ -106,7 +106,7 @@ def save_posterior(out_dir, obs, result):
 
     Args:
         out_dir: Directory to write into, created if missing.
-        obs: The observed galaxy the posterior belongs to.
+        obs: `Observation` of the galaxy.
         result: Return value of `sample_posterior`.
 
     Returns:

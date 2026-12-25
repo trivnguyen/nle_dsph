@@ -13,12 +13,12 @@ def galaxy_log_prob(model, obs, theta, v_sys=0.0, log_rstar=None):
 
     Args:
         model: Trained NLE.
-        obs: The observed galaxy.
-        theta: Labels, not normalized, (n_labels,) or
-            (n_candidates, n_labels).
-        v_sys: Systemic velocity in km/s, scalar or (n_candidates,).
-        log_rstar: log10(r_star / kpc), scalar or (n_candidates,).
-            None uses `obs.log_rstar_kpc`.
+        obs: `Observation` of the galaxy.
+        theta: (n_candidates, n_labels) or (n_labels,) unnormalized
+            labels.
+        v_sys: Systemic velocity [km/s], scalar or (n_candidates,).
+        log_rstar: log10 r_star [kpc], scalar or (n_candidates,), or
+            None for `obs.log_rstar_kpc`.
 
     Returns:
         (n_candidates,) array of log-likelihoods, -inf where any star's
@@ -65,14 +65,14 @@ def galaxy_log_prob(model, obs, theta, v_sys=0.0, log_rstar=None):
 
 
 def cond_box(model):
-    """Range of log10(r_star / kpc) the model was trained on.
+    """Range of log10 r_star [kpc] the model was trained on.
 
     Args:
         model: Trained NLE.
 
     Returns:
-        (low, high) = `cond_loc` -/+ `cond_scale`, in
-        log10(r_star / kpc).
+        low: `cond_loc - cond_scale`.
+        high: `cond_loc + cond_scale`.
     """
     loc = float(model.norm_dict['cond_loc'][0])
     scale = float(model.norm_dict['cond_scale'][0])

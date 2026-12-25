@@ -22,10 +22,10 @@ class RadiusFeatures:
         """Radius features of a batch of projected stars.
 
         Args:
-            batch: StarBatch with (B, 2) sky positions in kpc.
+            batch: StarBatch with (B, 2) sky positions [kpc].
 
         Returns:
-            StarBatch whose `pos` is (B, 1) log10(R / kpc), or (B, 3)
+            StarBatch whose `pos` is (B, 1) log10 R [kpc], or (B, 3)
             with X/R and Y/R appended.
         """
         radius = batch.pos.norm(dim=1, keepdim=True)

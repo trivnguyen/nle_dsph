@@ -159,7 +159,7 @@ class NLE(pl.LightningModule):
 
     @property
     def vel_scale(self) -> torch.Tensor:
-        """Velocity scale of the standardization, (k,) in km/s.
+        """(k,) velocity scale of the standardization [km/s].
 
         `log_prob` is a density per standardized velocity; subtract
         log(vel_scale) for a density per km/s.

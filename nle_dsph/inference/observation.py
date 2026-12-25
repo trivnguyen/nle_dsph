@@ -10,20 +10,19 @@ class Observation:
     """One galaxy's observed stars.
 
     Attributes:
-        vlos_kms: Line-of-sight velocities, (n_stars,) in km/s,
+        vlos_kms: (n_stars,) line-of-sight velocities [km/s],
             heliocentric or systemic-subtracted.
-        vlos_err_kms: Velocity uncertainties sigma, (n_stars,) in km/s,
-            linear, not log10.
+        vlos_err_kms: (n_stars,) velocity uncertainties sigma [km/s].
         log_rstar_kpc: log10 r_star [kpc], the model's `cond`.
-        pos_kpc: Tangent-plane positions, (n_stars, 2) in kpc, or None.
-        R_proj_kpc: Projected radii, (n_stars,) in kpc, or None.
+        pos_kpc: (n_stars, 2) tangent-plane positions [kpc], or None.
+        R_proj_kpc: (n_stars,) projected radii [kpc], or None.
         use: 'position' or 'radius', the geometry given to the model.
             Inferred when only one is set, required when both are.
-        log_rstar_err_dex: Uncertainty on `log_rstar_kpc` in dex.
-            Required unless log r_star is pinned.
+        log_rstar_err_dex: Uncertainty of `log_rstar_kpc` [dex], or
+            None when log r_star is pinned.
         name: Output file name.
-        theta_true: True labels of a simulated galaxy, (n_labels,), in
-            label units (radii in units of r_star). None for real data.
+        theta_true: (n_labels,) true labels of a simulated galaxy, in
+            label units, or None for real data.
 
     Raises:
         ValueError: If neither `pos_kpc` nor `R_proj_kpc` is given, if
@@ -81,8 +80,8 @@ class Observation:
         """Positions as the array the NLE takes as `pos`.
 
         Returns:
-            (n_stars, 2) float32 array in kpc: `pos_kpc`, or (R, 0)
-            for `use='radius'`.
+            (n_stars, 2) float32 array [kpc]: `pos_kpc`, or (R, 0) for
+            `use='radius'`.
         """
         if self.use == 'position':
             return np.asarray(self.pos_kpc, dtype=np.float32)

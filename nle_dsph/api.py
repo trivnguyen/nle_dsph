@@ -65,7 +65,8 @@ def train(config, config_path=None):
     Args:
         config: Config from `load_config`. With `checkpoint` set,
             training resumes from it with its `norm_dict`.
-        config_path: Optional path to the config file, for the snapshot.
+        config_path: Config file, copied into the run directory, or
+            None.
 
     Returns:
         The run directory, holding `checkpoints/` and

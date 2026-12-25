@@ -35,7 +35,7 @@ class RandomProjection:
             rotation is drawn per batch, shared by all its stars, and
             the line of sight is the rotated z axis.
         use_proper_motions: Also keep the two sky-plane velocities
-            (proper motions in km/s).
+            (proper motions [km/s]).
         components: Velocity columns to keep, in order, out of
             (v_los, pm_1, pm_2), e.g. ``(1, 2)`` for proper motions
             only. Implies ``use_proper_motions``.

@@ -2,7 +2,7 @@
 
 import torch
 
-from .basic import StarBatch
+from ..data.batch import StarBatch
 from .projection import RandomProjection
 from .rotation import AddRotation
 from .uncertainty import UncertaintySampler

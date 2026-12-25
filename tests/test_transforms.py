@@ -3,9 +3,9 @@
 import numpy as np
 import torch
 
+from nle_dsph.data import StarBatch
 from nle_dsph.transforms import (
-    RadiusFeatures,
-    RandomProjection, StarBatch, build_transformation, compute_field_norm,
+    RadiusFeatures, RandomProjection, build_transformation, compute_field_norm,
 )
 from run_tests import close, raises
 

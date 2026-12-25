@@ -1,4 +1,4 @@
-"""Star container passed through the observation pipeline."""
+"""Batch of stars passed between the readers, the pipeline and the NLE."""
 
 from dataclasses import dataclass
 
@@ -68,6 +68,25 @@ class StarBatch:
             transformed=self.transformed,
             log_jscale=(None if self.log_jscale is None
                         else self.log_jscale.to(device)),
+        )
+
+    def __getitem__(self, rows) -> "StarBatch":
+        """Select rows of every present tensor field.
+
+        Args:
+            rows: Index, slice or boolean mask over the stars.
+
+        Returns:
+            New StarBatch with the selected stars.
+        """
+        return StarBatch(
+            pos=self.pos[rows],
+            vel=self.vel[rows],
+            vel_error=None if self.vel_error is None else self.vel_error[rows],
+            theta=None if self.theta is None else self.theta[rows],
+            cond=None if self.cond is None else self.cond[rows],
+            transformed=self.transformed,
+            log_jscale=None if self.log_jscale is None else self.log_jscale[rows],
         )
 
     def concat(self, fields) -> Tensor:

@@ -5,7 +5,7 @@ import dataclasses
 import torch
 import torch.nn as nn
 
-from .basic import StarBatch
+from ..data.batch import StarBatch
 
 
 class RadiusFeatures:

@@ -4,7 +4,7 @@ import torch
 import numpy as np
 from scipy.stats import truncnorm
 
-from .basic import StarBatch
+from ..data.batch import StarBatch
 
 class UncertaintySampler:
     """

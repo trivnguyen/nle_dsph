@@ -5,9 +5,10 @@ import math
 import numpy as np
 import torch
 
-from nle_dsph.datasets import _apply_pipeline_fixed, _shard_log_jscale
+from nle_dsph.data import StarBatch
+from nle_dsph.data.loaders import _apply_pipeline_fixed
 from nle_dsph.transforms import (
-    AddRotation, StarBatch, build_transformation, compute_field_norm,
+    AddRotation, build_transformation, compute_field_norm, log_jscale,
 )
 from run_tests import close, raises
 
@@ -147,13 +148,13 @@ def test_fixed_validation_pipeline_carries_the_appended_labels():
     assert out.transformed
 
 
-def test_shard_log_jscale_matches_numpy():
+def test_log_jscale_matches_numpy():
     rng = np.random.default_rng(0)
     num_stars = np.array([50, 120, 7])
     vel = rng.normal(0.0, [3.0, 5.0, 8.0], size=(num_stars.sum(), 3))
     log_rhalf = np.array([-1.0, -0.5, 0.2])
 
-    got = _shard_log_jscale(vel, num_stars, log_rhalf)
+    got = log_jscale(vel, num_stars, log_rhalf)
 
     starts = np.concatenate([[0], np.cumsum(num_stars)[:-1]])
     for g, (a, n) in enumerate(zip(starts, num_stars)):

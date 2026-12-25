@@ -1,8 +1,9 @@
 """Rotation and viewing inclination as a training augmentation."""
 
+import numpy as np
 import torch
 
-from .basic import StarBatch
+from ..data.batch import StarBatch
 
 
 class AddRotation:
@@ -93,6 +94,31 @@ class AddRotation:
             batch.theta = torch.cat([batch.theta, drawn.to(batch.theta)],
                                     dim=1)
         return batch
+
+
+def log_jscale(vel: np.ndarray, num_stars: np.ndarray,
+               log_r_kpc: np.ndarray) -> np.ndarray:
+    """log10(R sigma_3D) [kpc km/s] of each galaxy, the scale of J0.
+
+    sigma_3D is the root-sum-square of the three velocity dispersions
+    (ddof = 0) of the galaxy's stars.
+
+    Args:
+        vel: (S, 3) velocities [km/s] of the stars of G galaxies, each
+            galaxy's stars in one consecutive block.
+        num_stars: (G,) number of stars of each galaxy.
+        log_r_kpc: (G,) log10 R [kpc] of each galaxy.
+
+    Returns:
+        (G,) log10(R sigma_3D).
+    """
+    starts = np.concatenate([[0], np.cumsum(num_stars)[:-1]])
+    counts = num_stars[:, None].astype(np.float64)
+    vel64 = vel.astype(np.float64)
+    mean = np.add.reduceat(vel64, starts, axis=0) / counts
+    mean_sq = np.add.reduceat(vel64 * vel64, starts, axis=0) / counts
+    sigma_3d = np.sqrt(np.clip(mean_sq - mean * mean, 0, None).sum(axis=1))
+    return log_r_kpc + np.log10(sigma_3d)
 
 
 def _incline(vec: torch.Tensor, cos_inc: torch.Tensor,

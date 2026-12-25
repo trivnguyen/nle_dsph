@@ -8,7 +8,7 @@ import pytorch_lightning as pl
 import torch
 
 from nle_dsph.nle import NLE
-from nle_dsph.transforms import StarBatch
+from nle_dsph.data import StarBatch
 from run_tests import raises
 
 NORM_DICT = {

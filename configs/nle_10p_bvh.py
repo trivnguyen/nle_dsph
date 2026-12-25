@@ -32,8 +32,6 @@ def get_config():
     config.train_frac = 0.98
     config.max_val_galaxies = 50_000
     config.deterministic_val = True
-    config.data_on_device = True
-    config.num_workers = 0
 
     config.workdir = os.path.expanduser(
         '~/scratch/dsph/models/trained_models/nle')

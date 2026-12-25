@@ -36,9 +36,6 @@ def get_config():
     config.train_frac = 0.98
     config.max_val_galaxies = 50_000   # cap on the validation split
     config.deterministic_val = True    # fixed projection and noise
-    config.data_on_device = True       # whole dataset on GPU, batches
-                                       # gathered by index
-    config.num_workers = 0
 
     config.workdir = os.path.expanduser(
         '~/scratch/dsph/models/trained_models/nle')

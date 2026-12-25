@@ -24,7 +24,6 @@ def get_config():
     )
     config.cond_labels = ('stellar_log_rstar_kpc',)
     config.train_frac = 0.95
-    config.num_workers = 0
 
     config.workdir = os.path.expanduser(
         '~/scratch/dsph/models/trained_models/nle')

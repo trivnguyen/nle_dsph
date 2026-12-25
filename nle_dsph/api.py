@@ -13,7 +13,8 @@ import torch
 from nle_dsph import training
 from nle_dsph.nle import NLE
 from nle_dsph.profiles import log_rho_150
-from nle_dsph.transforms import StarBatch, build_transformation
+from nle_dsph.data import StarBatch
+from nle_dsph.transforms import build_transformation
 
 __all__ = [
     'Observation',
@@ -32,7 +33,7 @@ LOG_LIKE_FLOOR = -1e10
 
 # Config fields that may be overridden without being declared.
 OPTIONAL_FIELDS = frozenset({
-    'checkpoint', 'cond_labels', 'data_on_device', 'debug',
+    'checkpoint', 'cond_labels', 'debug',
     'deterministic_val', 'enable_progress_bar', 'entity',
     'gradient_clip_val', 'id', 'init', 'matmul_precision',
     'max_val_galaxies', 'name', 'norm_max_stars', 'precision',
@@ -271,8 +272,7 @@ class Observation:
         `pre_transforms`.
 
         Args:
-            node_feats: `pos`/`vel` arrays from `datasets.read_datasets`
-                with `concat=True`.
+            node_feats: `pos`/`vel` arrays from `data.readers.read_datasets`.
             graph_feats: Per-galaxy arrays from the same call.
             index: Index of the galaxy to freeze.
             pre_transforms: Pipeline from `build_transformation`, with

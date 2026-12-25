@@ -18,7 +18,8 @@ from pytorch_lightning.callbacks import (
     LearningRateMonitor,
 )
 
-from nle_dsph import datasets
+from nle_dsph.data.loaders import prepare_dataloaders
+from nle_dsph.data.readers import read_star_tensors
 from nle_dsph.nle import NLE
 
 
@@ -299,75 +300,41 @@ def _model_args(config: ml_collections.ConfigDict) -> dict:
 def prepare_data(config: ml_collections.ConfigDict, norm_dict=None):
     """Load data and build the train/val dataloaders.
 
+    The dataset is held in float32 on the accelerator and batched by
+    indexing.
+
     Args:
-        config: Training config. With `data_on_device`, the dataset is
-            held in float32 on the accelerator and batched by indexing.
+        config: Training config.
         norm_dict: Normalization to use instead of computing one from
             the data, or None.
 
     Returns:
         (train_loader, val_loader, norm_dict).
-
-    Raises:
-        ValueError: If `apply_rotation` is set without
-            `data_on_device`.
     """
-    position = _model_args(config).get('position', 'target')
-    if config.pre_transforms.get('apply_rotation', False) and not config.get(
-            'data_on_device', False):
-        raise ValueError('apply_rotation is only wired into the device data '
-                         'path; set data_on_device=True.')
-    if config.get('data_on_device', False):
-        data = datasets.read_datasets_f32(
-            config.data_root, config.data_name, config.num_datasets,
-            labels=config.labels, cond_labels=config.get('cond_labels', None),
-            init=config.get('init', 0),
-            jscale_column=config.get('jscale_column', None),
-            jscale_velocity_column=config.get('jscale_velocity_column', None))
-        # Lightning accelerator name to torch device.
-        device = {'gpu': 'cuda', 'mps': 'mps'}.get(
-            config.accelerator, 'cpu')
-        return datasets.prepare_device_dataloaders(
-            data,
-            train_frac=config.train_frac,
-            train_batch_size=config.train_batch_size,
-            eval_batch_size=config.eval_batch_size,
-            norm_dict=norm_dict,
-            seed=config.seed_data,
-            pre_transform_kwargs=config.pre_transforms.to_dict(),
-            max_val_galaxies=config.get('max_val_galaxies', None),
-            norm_max_stars=config.get('norm_max_stars', None),
-            deterministic_val=config.get('deterministic_val', True),
-            device=device,
-            position=position,
-        )
-
-    node_feats, graph_feats = datasets.read_datasets(
-        config.data_root,
-        config.data_name,
-        config.num_datasets,
+    data = read_star_tensors(
+        config.data_root, config.data_name, config.num_datasets,
+        labels=config.labels, cond_labels=config.get('cond_labels', None),
         init=config.get('init', 0),
-        is_directory=True,
-        concat=True,
-    )
+        jscale_column=config.get('jscale_column', None),
+        jscale_velocity_column=config.get('jscale_velocity_column', None))
 
-    train_loader, val_loader, norm_dict = datasets.prepare_dataloaders(
-        node_feats,
-        graph_feats,
-        config.labels,
-        cond_labels=config.get('cond_labels', None),
+    # Lightning accelerator name to torch device.
+    device = {'gpu': 'cuda', 'mps': 'mps'}.get(config.accelerator, 'cpu')
+
+    return prepare_dataloaders(
+        data,
+        train_frac=config.train_frac,
         train_batch_size=config.train_batch_size,
         eval_batch_size=config.eval_batch_size,
-        train_frac=config.train_frac,
-        num_workers=config.num_workers,
-        seed=config.seed_data,
         norm_dict=norm_dict,
+        seed=config.seed_data,
         pre_transform_kwargs=config.pre_transforms.to_dict(),
+        max_val_galaxies=config.get('max_val_galaxies', None),
         norm_max_stars=config.get('norm_max_stars', None),
-        position=position,
+        deterministic_val=config.get('deterministic_val', True),
+        device=device,
+        position=_model_args(config).get('position', 'target'),
     )
-
-    return train_loader, val_loader, norm_dict
 
 
 def create_model(

@@ -7,7 +7,8 @@ import torch
 import torch.nn as nn
 import zuko
 
-from nle_dsph.transforms import StarBatch, Standardize, radius_features
+from nle_dsph.data import StarBatch
+from nle_dsph.transforms import Standardize, radius_features
 from nle_dsph.utils import MLP, configure_optimizers, get_activation
 
 

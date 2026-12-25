@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-MODULES = ('test_profiles', 'test_transforms', 'test_datasets', 'test_nle',
+MODULES = ('test_profiles', 'test_transforms', 'test_data', 'test_nle',
            'test_observation', 'test_rotation')
 
 

@@ -24,7 +24,6 @@ def get_config():
     # inference. Here the stellar half-light radius.
     config.cond_labels = ('stellar_log_rstar_kpc',)
     config.train_frac = 0.8
-    config.num_workers = 0
     # Number of stars used for the pos/vel/vel_error normalization.
     # Unset: every training star.
     # config.norm_max_stars = 5_000_000

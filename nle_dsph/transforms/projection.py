@@ -2,7 +2,7 @@
 
 import torch
 
-from .basic import StarBatch
+from ..data.batch import StarBatch
 
 
 def random_rotation_matrix() -> torch.Tensor:

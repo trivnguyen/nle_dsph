@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from nle_dsph.api import Observation
+from nle_dsph.inference import Observation, galaxy_log_prob
 from run_tests import raises
 
 N = 12
@@ -92,8 +92,6 @@ class _FakeModel:
 
 def test_radius_model_refuses_position_when_a_radius_was_measured():
     """A radius model rejects positions when R_proj was measured."""
-    from nle_dsph.api import galaxy_log_prob
-
     obs = Observation(pos_kpc=POS, R_proj_kpc=RADII, use='position', **BASE)
     assert raises(ValueError, 'ignore your measured', galaxy_log_prob,
                   _FakeModel(position='radius'), obs,
@@ -102,8 +100,6 @@ def test_radius_model_refuses_position_when_a_radius_was_measured():
 
 def test_radius_model_accepts_positions_when_no_radius_was_measured():
     """A radius model accepts positions when no R_proj was given."""
-    from nle_dsph.api import galaxy_log_prob
-
     obs = Observation(pos_kpc=POS, **BASE)
     try:
         galaxy_log_prob(_FakeModel(position='radius'), obs,
@@ -115,8 +111,6 @@ def test_radius_model_accepts_positions_when_no_radius_was_measured():
 
 
 def test_position_model_still_refuses_a_radius_only_observation():
-    from nle_dsph.api import galaxy_log_prob
-
     obs = Observation(R_proj_kpc=RADII, **BASE)
     assert raises(ValueError, 'needs sky positions', galaxy_log_prob,
                   _FakeModel(position='xy'), obs,

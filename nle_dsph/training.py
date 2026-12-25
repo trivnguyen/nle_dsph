@@ -7,6 +7,7 @@ import socket
 from pathlib import Path
 
 import ml_collections
+import numpy as np
 import pytorch_lightning as pl
 import torch
 from pytorch_lightning.callbacks import EarlyStopping, LearningRateMonitor, ModelCheckpoint
@@ -153,6 +154,24 @@ def prepare_data(config: ml_collections.ConfigDict, norm_dict=None):
         seed=config.seed_data,
         device=device,
     )
+
+
+def split_seed(seed: int) -> tuple[int, int]:
+    """Independent seeds for the weight initialization and the training loop.
+
+    Both come from one `numpy.random.SeedSequence`, so the training loop
+    does not replay the random stream of the initialization.
+
+    Args:
+        seed: Training seed, `config.seed_training`.
+
+    Returns:
+        init_seed: Seed of the weight initialization.
+        fit_seed: Seed of the training loop: shuffling and the
+            augmentation draws.
+    """
+    init_seed, fit_seed = np.random.SeedSequence(seed).generate_state(2)
+    return int(init_seed), int(fit_seed)
 
 
 def create_model(config: ml_collections.ConfigDict, pre_transforms, norm_dict) -> NLE:

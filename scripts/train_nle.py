@@ -37,8 +37,8 @@ def main(config: ml_collections.ConfigDict, config_path: str = None):
         # Release the data-preparation scratch on a shared GPU.
         torch.cuda.empty_cache()
 
-    # Seed before model creation so the initialization is reproducible.
-    pl.seed_everything(config.seed_training, workers=True)
+    init_seed, fit_seed = training.split_seed(config.seed_training)
+    pl.seed_everything(init_seed, workers=True)
     pre_transforms = build_transformation(**config.pre_transforms.to_dict())
     model = training.create_model(config, pre_transforms, norm_dict)
     summarize(model, max_depth=3)
@@ -48,7 +48,7 @@ def main(config: ml_collections.ConfigDict, config_path: str = None):
     trainer = training.build_trainer(
         config, project_dir, callbacks, wandb_logger, num_train_batches=len(train_loader))
 
-    pl.seed_everything(config.seed_training, workers=True)
+    pl.seed_everything(fit_seed, workers=True)
     training.fit(
         trainer, model, train_loader, val_loader,
         checkpoint_path=checkpoint_path,

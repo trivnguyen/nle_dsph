@@ -16,13 +16,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, os.path.expanduser('~/my_modules'))
 from dsph_analysis.sph_model import GeneralizedOMJeans  # noqa: E402
 
-from nle_dsph.profiles import zhao_logrho, zhao_slope  # noqa: E402,F401
+from nle_dsph.inference.profiles import zhao_logrho  # noqa: E402,F401
 
 LOG_RHO_UNIT = 7.0  # sph_model's density unit, 1e7 Msun/kpc^3
 R_GRID = np.logspace(-2, 0.7, 60)   # kpc
 LABELS_KPC = ['dm_alpha', 'dm_beta', 'dm_gamma', 'log10 r_dm [kpc]',
               'log10 rho0', 'df_beta0', 'log10 r_a [kpc]']
 
+
+def zhao_slope(theta, r_kpc):
+    """Logarithmic density slope d ln rho / d ln r.
+
+    Args:
+        theta: (n_samples, >=4) array whose first four columns are
+            alpha, beta, gamma, log10 r_dm [kpc].
+        r_kpc: (n_radii,) radii in kpc.
+
+    Returns:
+        (n_samples, n_radii) array of slopes, running from -gamma at
+        small radii to -beta at large radii.
+    """
+    theta = np.atleast_2d(np.asarray(theta, dtype=float))
+    alpha = theta[:, 0:1]
+    beta = theta[:, 1:2]
+    gamma = theta[:, 2:3]
+    log_rdm = theta[:, 3:4]
+    x = np.asarray(r_kpc, dtype=float)[None, :] / 10 ** log_rdm
+    return -gamma + (gamma - beta) * x ** alpha / (1 + x ** alpha)
 
 def om_jeans_theta(theta, log_rstar):
     """8p labels (radii in r_star) -> the 12-element Jeans vector."""

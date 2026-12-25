@@ -2,8 +2,9 @@
 
 import numpy as np
 
-from nle_dsph.profiles import log_rho_150, zhao_logrho, zhao_slope
+from nle_dsph.inference.profiles import log_rho_150, zhao_logrho
 from run_tests import close
+from scripts.diagnostics.profiles import zhao_slope
 
 
 def test_density_equals_rho0_at_the_scale_radius():

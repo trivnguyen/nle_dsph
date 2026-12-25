@@ -271,7 +271,7 @@ class Observation:
         `pre_transforms`.
 
         Args:
-            node_feats: `pos`/`vel` arrays from `data.readers.read_datasets`.
+            node_feats: `pos`/`vel` arrays from `data.readers.read_dataset_arrays`.
             graph_feats: Per-galaxy arrays from the same call.
             index: Index of the galaxy to freeze.
             pre_transforms: Pipeline from `build_transformation`, with

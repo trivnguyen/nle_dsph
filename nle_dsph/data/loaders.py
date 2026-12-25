@@ -11,30 +11,30 @@ class StarLoader:
     """Iterable of StarBatches drawn from stars held in memory.
 
     Fields shared by all stars of a galaxy can be stored once per
-    galaxy in `galaxies` and are gathered through `galaxy_id`.
+    galaxy in `gal_fields` and are gathered through `gal_id`.
 
     Args:
         stars: StarBatch with one row per star.
         batch_size: Stars per batch.
         shuffle: Permute the stars at the start of each epoch.
         index: Indices of the stars to iterate over. All stars if None.
-        galaxies: Per-galaxy fields of the batches, e.g.
+        gal_fields: Per-galaxy fields of the batches, e.g.
             {'theta': (G, n_params) tensor}. A None value leaves the
             field None.
-        galaxy_id: (S,) galaxy index of each star, used with
-            `galaxies`.
+        gal_id: (S,) galaxy index of each star, used with
+            `gal_fields`.
     """
 
     def __init__(self, stars: StarBatch, batch_size, shuffle=False, index=None,
-                 galaxies=None, galaxy_id=None):
+                 gal_fields=None, gal_id=None):
         if index is None:
             index = torch.arange(stars.pos.shape[0], device=stars.pos.device)
         self.stars = stars
         self.batch_size = batch_size
         self.shuffle = shuffle
         self.index = index
-        self.galaxies = galaxies or {}
-        self.galaxy_id = galaxy_id
+        self.gal_fields = gal_fields or {}
+        self.gal_id = gal_id
 
     def __len__(self):
         return (len(self.index) + self.batch_size - 1) // self.batch_size
@@ -46,11 +46,11 @@ class StarLoader:
         for start in range(0, len(index), self.batch_size):
             rows = index[start:start + self.batch_size]
             batch = self.stars[rows]
-            if self.galaxies:
-                galaxy_rows = self.galaxy_id[rows].long()
-                for name, values in self.galaxies.items():
+            if self.gal_fields:
+                gal_rows = self.gal_id[rows].long()
+                for name, values in self.gal_fields.items():
                     if values is not None:
-                        setattr(batch, name, values[galaxy_rows])
+                        setattr(batch, name, values[gal_rows])
             yield batch
 
 
@@ -84,7 +84,7 @@ def prepare_dataloaders(
     """Train/val iterables over stars on `device`, split by galaxy.
 
     Args:
-        data: Output of `read_star_tensors`.
+        data: Output of `read_dataset_tensors`.
         train_frac: Fraction of galaxies in the training set.
         train_batch_size: Training batch size.
         eval_batch_size: Validation batch size.
@@ -143,7 +143,10 @@ def prepare_dataloaders(
     vel = data['vel'].to(device)
     theta_gal = data['theta'].to(device)
     cond_gal = None if data['cond'] is None else data['cond'].to(device)
-    jscale_gal = None if data['log_jscale'] is None else data['log_jscale'].to(device)
+    # only the rotation augmentation uses log_jscale
+    jscale_gal = None
+    if pre_transform_kwargs.get('apply_rotation', False):
+        jscale_gal = data['log_jscale'].to(device)
     gid = gid.to(torch.int32).to(device)
     train_idx = train_idx.to(device)
     val_idx = val_idx.to(device)
@@ -167,9 +170,9 @@ def prepare_dataloaders(
             torch.cuda.empty_cache()
 
     stars = StarBatch(pos=pos, vel=vel)
-    galaxies = {'theta': theta_gal, 'cond': cond_gal, 'log_jscale': jscale_gal}
+    gal_fields = {'theta': theta_gal, 'cond': cond_gal, 'log_jscale': jscale_gal}
     train_loader = StarLoader(stars, train_batch_size, shuffle=True, index=train_idx,
-                              galaxies=galaxies, galaxy_id=gid)
+                              gal_fields=gal_fields, gal_id=gid)
 
     if deterministic_val:
         gv = gid[val_idx].long()
@@ -181,6 +184,6 @@ def prepare_dataloaders(
         val_loader = StarLoader(val_batch, eval_batch_size)
     else:
         val_loader = StarLoader(stars, eval_batch_size, index=val_idx,
-                                galaxies=galaxies, galaxy_id=gid)
+                                gal_fields=gal_fields, gal_id=gid)
 
     return train_loader, val_loader, norm_dict

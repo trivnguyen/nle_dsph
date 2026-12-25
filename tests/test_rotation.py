@@ -8,7 +8,7 @@ import torch
 from nle_dsph.data import StarBatch
 from nle_dsph.data.loaders import _apply_pipeline_fixed
 from nle_dsph.transforms import (
-    AddRotation, build_transformation, compute_field_norm, log_jscale,
+    AddRotation, build_transformation, compute_field_norm,
 )
 from run_tests import close, raises
 
@@ -146,17 +146,3 @@ def test_fixed_validation_pipeline_carries_the_appended_labels():
     assert out.theta.shape == (1000, 10)
     assert out.pos.shape == (1000, 2) and out.vel.shape == (1000, 1)
     assert out.transformed
-
-
-def test_log_jscale_matches_numpy():
-    rng = np.random.default_rng(0)
-    num_stars = np.array([50, 120, 7])
-    vel = rng.normal(0.0, [3.0, 5.0, 8.0], size=(num_stars.sum(), 3))
-    log_rhalf = np.array([-1.0, -0.5, 0.2])
-
-    got = log_jscale(vel, num_stars, log_rhalf)
-
-    starts = np.concatenate([[0], np.cumsum(num_stars)[:-1]])
-    for g, (a, n) in enumerate(zip(starts, num_stars)):
-        sigma = np.sqrt(np.var(vel[a:a + n], axis=0).sum())
-        assert close(got[g], log_rhalf[g] + np.log10(sigma), rel=1e-10)

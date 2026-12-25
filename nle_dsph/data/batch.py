@@ -24,7 +24,7 @@ class StarBatch:
         transformed: True once the observation pipeline has been
             applied.
         log_jscale: (B, 1) log10 of the host galaxy's angular-momentum
-            scale R_h V [kpc km/s]. None when unused.
+            scale R_h sigma_3D [kpc km/s]. None when unused.
     """
 
     pos: Tensor

@@ -1,6 +1,5 @@
 """Rotation and viewing inclination as a training augmentation."""
 
-import numpy as np
 import torch
 
 from ..data.batch import StarBatch
@@ -17,7 +16,9 @@ class AddRotation:
     agama's rotating COM DF with rotFrac = k and Jphi0 = J0. The
     reflection keeps E, |L| and |L_z|, so the result is a steady state
     in spherical and axisymmetric potentials. J0 = j0 10**log_jscale,
-    with log_jscale = log10(R_h V) [kpc km/s], so j0 is dimensionless.
+    with log_jscale = log10(R_h sigma_3D) [kpc km/s] of the galaxy, so
+    j0 is dimensionless. R_h is the projected half-light radius and
+    sigma_3D the root-sum-square of the three velocity dispersions.
 
     The stars are then viewed at inclination i (agama Euler angles
     alpha = gamma = 0, beta = i), with Z along the line of sight:
@@ -60,9 +61,8 @@ class AddRotation:
             raise ValueError('AddRotation needs raw 3-D pos/vel; it must '
                              'run before the projection.')
         if batch.log_jscale is None:
-            raise ValueError('AddRotation needs batch.log_jscale (the '
-                             'galaxy angular-momentum scale); set '
-                             'jscale_column in the data config.')
+            raise ValueError('AddRotation needs batch.log_jscale, the '
+                             'galaxy angular-momentum scale.')
         batch = batch.clone()
         n = batch.pos.shape[0]
         pos, vel = batch.pos, batch.vel
@@ -94,31 +94,6 @@ class AddRotation:
             batch.theta = torch.cat([batch.theta, drawn.to(batch.theta)],
                                     dim=1)
         return batch
-
-
-def log_jscale(vel: np.ndarray, num_stars: np.ndarray,
-               log_r_kpc: np.ndarray) -> np.ndarray:
-    """log10(R sigma_3D) [kpc km/s] of each galaxy, the scale of J0.
-
-    sigma_3D is the root-sum-square of the three velocity dispersions
-    (ddof = 0) of the galaxy's stars.
-
-    Args:
-        vel: (S, 3) velocities [km/s] of the stars of G galaxies, each
-            galaxy's stars in one consecutive block.
-        num_stars: (G,) number of stars of each galaxy.
-        log_r_kpc: (G,) log10 R [kpc] of each galaxy.
-
-    Returns:
-        (G,) log10(R sigma_3D).
-    """
-    starts = np.concatenate([[0], np.cumsum(num_stars)[:-1]])
-    counts = num_stars[:, None].astype(np.float64)
-    vel64 = vel.astype(np.float64)
-    mean = np.add.reduceat(vel64, starts, axis=0) / counts
-    mean_sq = np.add.reduceat(vel64 * vel64, starts, axis=0) / counts
-    sigma_3d = np.sqrt(np.clip(mean_sq - mean * mean, 0, None).sum(axis=1))
-    return log_r_kpc + np.log10(sigma_3d)
 
 
 def _incline(vec: torch.Tensor, cos_inc: torch.Tensor,

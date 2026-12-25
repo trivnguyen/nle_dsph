@@ -18,7 +18,7 @@ from pytorch_lightning.callbacks import (
 )
 
 from nle_dsph.data.loaders import prepare_dataloaders
-from nle_dsph.data.readers import read_star_tensors
+from nle_dsph.data.readers import read_dataset_tensors
 from nle_dsph.nle import NLE
 
 
@@ -298,12 +298,10 @@ def prepare_data(config: ml_collections.ConfigDict, norm_dict=None):
     Returns:
         (train_loader, val_loader, norm_dict).
     """
-    data = read_star_tensors(
+    data = read_dataset_tensors(
         config.data_root, config.data_name, config.num_datasets,
         labels=config.labels, cond_labels=config.get('cond_labels', None),
-        init=config.get('init', 0),
-        jscale_column=config.get('jscale_column', None),
-        jscale_velocity_column=config.get('jscale_velocity_column', None))
+        init=config.get('init', 0))
 
     # Lightning accelerator name to torch device.
     device = {'gpu': 'cuda', 'mps': 'mps'}.get(config.accelerator, 'cpu')

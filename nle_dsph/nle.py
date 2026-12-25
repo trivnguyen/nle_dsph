@@ -1,7 +1,5 @@
 """Neural likelihood estimator for single stars."""
 
-import io
-
 import pytorch_lightning as pl
 import torch
 import torch.nn as nn
@@ -51,15 +49,6 @@ class NLE(pl.LightningModule):
     POSITION_INPUTS = ('target', 'xy', 'radius', 'radius_angle')
     RADIUS_INPUTS = ('radius', 'radius_angle')
 
-    # Old boolean for backward compatibility
-    _POSITION_FLAGS = ('condition_on_position', 'condition_on_radius', 'condition_on_angle')
-    _POSITION_FROM_FLAGS = {
-        (False, False, False): 'target',
-        (True, False, False): 'xy',
-        (True, True, False): 'radius',
-        (True, True, True): 'radius_angle',
-    }
-
     def __init__(
         self,
         norm_dict: dict,
@@ -104,172 +93,6 @@ class NLE(pl.LightningModule):
         log(vel_scale) for a density per km/s.
         """
         return self.standardize.vel_scale
-
-    @classmethod
-    def _position_from_flags(cls, settings) -> str:
-        """Position input equivalent to the old boolean flags.
-
-        For backward compatibility with old configs and checkpoints.
-
-        Args:
-            settings: Mapping with the old `condition_on_position`,
-                `condition_on_radius` and `condition_on_angle` flags.
-
-        Returns:
-            One of `POSITION_INPUTS`.
-
-        Raises:
-            ValueError: If the flags form an invalid combination.
-        """
-        flags = (
-            bool(settings.get('condition_on_position', False)),
-            bool(settings.get('condition_on_radius', False)),
-            bool(settings.get('condition_on_angle', False)),
-        )
-        if flags not in cls._POSITION_FROM_FLAGS:
-            raise ValueError(f'invalid old position flags {flags}')
-        return cls._POSITION_FROM_FLAGS[flags]
-
-    @classmethod
-    def _rename_old_settings(cls, hparams: dict) -> bool:
-        """Rename settings of older configs and checkpoints, in place.
-
-        The position flags become `position`, and `num_transforms`,
-        `num_bins` (flow) and `act_name` (context MLP) take the names
-        of the arguments they are passed to.
-
-        Args:
-            hparams: `NLE` keyword arguments.
-
-        Returns:
-            True if any setting was renamed.
-        """
-        renamed = False
-
-        has_old_flags = any(name in hparams for name in cls._POSITION_FLAGS)
-        if has_old_flags:
-            hparams['position'] = cls._position_from_flags(hparams)
-            for name in cls._POSITION_FLAGS:
-                hparams.pop(name, None)
-            renamed = True
-
-        flows_args = hparams.get('flows_args') or {}
-        if 'num_transforms' in flows_args:
-            flows_args['transforms'] = flows_args.pop('num_transforms')
-            renamed = True
-        if 'num_bins' in flows_args:
-            flows_args['bins'] = flows_args.pop('num_bins')
-            renamed = True
-
-        mlp_args = hparams.get('context_embedding_args') or {}
-        if 'act_name' in mlp_args:
-            mlp_args['activation'] = mlp_args.pop('act_name')
-            renamed = True
-
-        return renamed
-
-    @classmethod
-    def _set_fixed_radius_norm(cls, checkpoint: dict) -> bool:
-        """Give an old radius-model checkpoint its fixed radius stats.
-
-        Old radius models scaled log10 R as log10 R + 1 inside the
-        model and stored the (x, y) stats as pos stats. The equivalent
-        pos stats of the radius features are loc -1 and scale 1 for
-        log10 R, loc 0 and scale 1 for X/R and Y/R. Both
-        `hyper_parameters['norm_dict']` and the pos buffers of
-        `standardize` are set, in place. Run after
-        `_move_old_norm_buffers`.
-
-        Args:
-            checkpoint: Loaded Lightning checkpoint dict.
-
-        Returns:
-            True if the checkpoint was changed.
-        """
-        hparams = checkpoint['hyper_parameters']
-        norm_dict = hparams['norm_dict']
-        is_old_radius_model = (hparams['position'] in cls.RADIUS_INPUTS
-                               and len(norm_dict['pos_loc']) == 2)
-        if not is_old_radius_model:
-            return False
-
-        if hparams['position'] == 'radius':
-            pos_loc = [-1.0]
-            pos_scale = [1.0]
-        else:
-            pos_loc = [-1.0, 0.0, 0.0]
-            pos_scale = [1.0, 1.0, 1.0]
-        norm_dict['pos_loc'] = pos_loc
-        norm_dict['pos_scale'] = pos_scale
-        state_dict = checkpoint['state_dict']
-        state_dict['standardize.pos_loc'] = torch.tensor(pos_loc, dtype=torch.float32)
-        state_dict['standardize.pos_scale'] = torch.tensor(pos_scale, dtype=torch.float32)
-        return True
-
-    @classmethod
-    def _move_old_norm_buffers(cls, checkpoint: dict) -> bool:
-        """Rename `<field>_loc/scale` buffers to `standardize.<...>`, in place.
-
-        Args:
-            checkpoint: Loaded Lightning checkpoint dict.
-
-        Returns:
-            True if any buffer was renamed.
-        """
-        state_dict = checkpoint['state_dict']
-        moved = False
-        for field in cls.NORMALIZED_FIELDS:
-            for name in (f'{field}_loc', f'{field}_scale'):
-                if name in state_dict:
-                    state_dict[f'standardize.{name}'] = state_dict.pop(name)
-                    moved = True
-        return moved
-
-    @classmethod
-    def _convert_old_checkpoint(cls, checkpoint: dict) -> bool:
-        """Bring a checkpoint saved by older code to the current format.
-
-        Renames old settings, moves the normalization buffers into
-        `standardize`, and gives old radius models their fixed radius
-        stats. In place, and a no-op for a current checkpoint.
-
-        Args:
-            checkpoint: Loaded Lightning checkpoint dict.
-
-        Returns:
-            True if anything was changed.
-        """
-        renamed = cls._rename_old_settings(checkpoint['hyper_parameters'])
-        moved = cls._move_old_norm_buffers(checkpoint)
-        radius_fixed = cls._set_fixed_radius_norm(checkpoint)
-        return renamed or moved or radius_fixed
-
-    @classmethod
-    def load_from_checkpoint(cls, checkpoint_path, map_location=None, **kwargs):
-        """Load a checkpoint, including ones saved in the old format.
-
-        Args:
-            checkpoint_path: Path to a Lightning checkpoint.
-            map_location: Passed to `torch.load`.
-            **kwargs: Passed to Lightning's `load_from_checkpoint`.
-
-        Returns:
-            The loaded `NLE`.
-        """
-        checkpoint = torch.load(checkpoint_path, map_location=map_location, weights_only=False)
-        cls._convert_old_checkpoint(checkpoint)
-        buffer = io.BytesIO()
-        torch.save(checkpoint, buffer)
-        buffer.seek(0)
-        return super().load_from_checkpoint(buffer, map_location=map_location, **kwargs)
-
-    def on_load_checkpoint(self, checkpoint: dict) -> None:
-        """Lightning hook: convert an old checkpoint before its weights load.
-
-        Covers `Trainer.fit(ckpt_path=...)`, which does not go through
-        `load_from_checkpoint`.
-        """
-        self._convert_old_checkpoint(checkpoint)
 
     def _setup_model(self):
         """Set up the field layout, optional context MLP, and flow."""

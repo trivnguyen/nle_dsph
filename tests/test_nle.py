@@ -1,10 +1,5 @@
-"""Tests for the NLE position input and checkpoint loading."""
+"""Tests for the NLE position input, loss and standardization."""
 
-import tempfile
-from pathlib import Path
-
-import numpy as np
-import pytorch_lightning as pl
 import torch
 
 from nle_dsph.nle import NLE
@@ -55,23 +50,6 @@ def make_batch(n_stars=16):
     )
 
 
-def test_old_flags_map_to_position():
-    """The old flag combinations map to the four position inputs."""
-    old_flags = {'condition_on_position': True}
-    assert NLE._position_from_flags({}) == 'target'
-    assert NLE._position_from_flags(old_flags) == 'xy'
-    old_flags['condition_on_radius'] = True
-    assert NLE._position_from_flags(old_flags) == 'radius'
-    old_flags['condition_on_angle'] = True
-    assert NLE._position_from_flags(old_flags) == 'radius_angle'
-
-
-def test_invalid_old_flags_are_rejected():
-    """Radius without position is not a valid old combination."""
-    assert raises(ValueError, 'invalid', NLE._position_from_flags,
-                  {'condition_on_radius': True})
-
-
 def test_unknown_position_is_rejected():
     assert raises(ValueError, 'use one of', NLE,
                   norm_dict=norm_dict_for('target'), position='angle')
@@ -84,44 +62,6 @@ def test_position_sets_target_and_context():
         model = make_model(position)
         assert model.target_fields == ['vel']
         assert model.context_fields[0] == 'pos'
-
-
-def test_checkpoint_with_old_names_loads():
-    """An old-format checkpoint loads to the same model.
-
-    Old names, and (x, y) pos stats with the fixed log10 R + 1 scaling.
-    """
-    model = make_model('radius_angle')
-    hparams = dict(model.hparams)
-    del hparams['position']
-    hparams.update(condition_on_position=True, condition_on_radius=True,
-                   condition_on_angle=True)
-    hparams['flows_args'] = {'num_transforms': 1, 'hidden_features': (8,),
-                             'activation': 'tanh'}
-    hparams['context_embedding_args'] = {'hidden_sizes': (8,), 'output_size': 4,
-                                         'act_name': 'tanh'}
-    hparams['norm_dict'] = dict(hparams['norm_dict'])
-    hparams['norm_dict']['pos_loc'] = [0.3, -0.2]
-    hparams['norm_dict']['pos_scale'] = [30.0, 31.0]
-    state_dict = {}
-    for key, value in model.state_dict().items():
-        state_dict[key.removeprefix('standardize.')] = value
-    state_dict['pos_loc'] = torch.tensor([0.3, -0.2])
-    state_dict['pos_scale'] = torch.tensor([30.0, 31.0])
-    checkpoint = {
-        'state_dict': state_dict,
-        'hyper_parameters': hparams,
-        'pytorch-lightning_version': pl.__version__,
-    }
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / 'old.ckpt'
-        torch.save(checkpoint, path)
-        loaded = NLE.load_from_checkpoint(path, map_location='cpu')
-
-    assert loaded.position == 'radius_angle'
-    batch = make_batch()
-    assert np.allclose(loaded.log_prob(batch).numpy(),
-                       model.log_prob(batch).numpy())
 
 
 def test_unknown_flow_setting_is_rejected():

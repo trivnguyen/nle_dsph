@@ -1,9 +1,6 @@
-"""Write a copy of an NLE checkpoint in the current format.
+"""Write a 2.0 copy of an nle_dsph 1.x checkpoint, see `legacy.convert_checkpoint`.
 
-Renames old settings (position flags, num_transforms, num_bins,
-act_name), moves the normalization buffers into `standardize`, and
-gives old radius models the fixed pos stats of their radius
-features. The original file is not changed.
+The original file is not changed.
 
     python scripts/convert_checkpoint.py OLD.ckpt NEW.ckpt
 """
@@ -15,7 +12,7 @@ from pathlib import Path
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from nle_dsph.nle import NLE  # noqa: E402
+from nle_dsph.legacy import convert_checkpoint  # noqa: E402
 
 
 def main() -> None:
@@ -31,13 +28,12 @@ def main() -> None:
         raise SystemExit('output must differ from the input checkpoint')
 
     checkpoint = torch.load(args.checkpoint, map_location='cpu', weights_only=False)
-    converted = NLE._convert_old_checkpoint(checkpoint)
+    converted = convert_checkpoint(checkpoint)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(checkpoint, args.output)
+    torch.save(converted, args.output)
 
-    position = checkpoint['hyper_parameters']['position']
-    print(f'{args.checkpoint} -> {args.output}')
-    print(f'  position {position!r}, converted: {converted}')
+    position = converted['hyper_parameters'].get('position', 'target')
+    print(f'{args.checkpoint} -> {args.output}, position {position!r}')
 
 
 if __name__ == '__main__':

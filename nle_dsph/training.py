@@ -4,7 +4,6 @@ import json
 import os
 import shutil
 import socket
-import warnings
 from pathlib import Path
 from typing import Optional
 
@@ -266,34 +265,22 @@ def save_config_snapshot(
 def _model_args(config: ml_collections.ConfigDict) -> dict:
     """Position, flow and context-MLP settings of `config.model`.
 
-    Old setting names are renamed, with a FutureWarning.
-
     Args:
         config: Training config.
 
     Returns:
-        Keyword arguments of `NLE`: `flows_args`,
-        `context_embedding_args` and, if set, `position`.
+        Keyword arguments of `NLE`: `position`, `flows_args` and
+        `context_embedding_args`.
     """
     context_embedding = config.model.get('context_embedding', None)
     if context_embedding is not None:
         context_embedding = context_embedding.to_dict()
 
     model_args = {
+        'position': config.model.position,
         'flows_args': config.model.flows.to_dict(),
         'context_embedding_args': context_embedding,
     }
-    if 'position' in config.model:
-        model_args['position'] = config.model.position
-    for name in NLE._POSITION_FLAGS:
-        if name in config.model:
-            model_args[name] = config.model[name]
-    if NLE._rename_old_settings(model_args):
-        warnings.warn(
-            'config.model uses old setting names (condition_on_position/radius/angle, '
-            'flows.num_transforms, flows.num_bins, context_embedding.act_name). Use '
-            'position, flows.transforms, flows.bins and context_embedding.activation.',
-            FutureWarning, stacklevel=2)
     return model_args
 
 
@@ -333,7 +320,7 @@ def prepare_data(config: ml_collections.ConfigDict, norm_dict=None):
         norm_max_stars=config.get('norm_max_stars', None),
         deterministic_val=config.get('deterministic_val', True),
         device=device,
-        position=_model_args(config).get('position', 'target'),
+        position=config.model.position,
     )
 
 

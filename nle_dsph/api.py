@@ -90,41 +90,20 @@ def train(config, config_path=None):
             never ran within `num_steps`.
     """
     logger, project_dir = training.create_wandb_logger(config, tag='nle')
+    # Snapshot before fitting, so a crashed run still has one.
+    training.save_config_snapshot(config, project_dir, config_path)
+    checkpoint_path, norm_dict = training.resume_checkpoint(config, project_dir)
 
-    # The resumed weights were fitted to the checkpoint's norm_dict.
-    checkpoint_path, norm_dict = None, None
-    if config.get('checkpoint'):
-        checkpoint_path = training.get_checkpoint_path(config, project_dir)
-        reset = config.get('reset_optimizer', False)
-        print(f'[Checkpoint] Resuming from: {checkpoint_path}')
-        print(f'[Checkpoint] Reset optimizer: {reset}')
-        resumed = torch.load(checkpoint_path, map_location='cpu',
-                             weights_only=False)
-        norm_dict = resumed['hyper_parameters']['norm_dict']
-        print('[Checkpoint] Reusing norm_dict from resumed checkpoint')
-
-    train_loader, val_loader, norm_dict = training.prepare_data(
-        config, norm_dict=norm_dict)
-    pre_transforms = build_transformation(**config.pre_transforms.to_dict())
+    train_loader, val_loader, norm_dict = training.prepare_data(config, norm_dict=norm_dict)
     # Seed before building the model so the flow initialization is
     # reproducible.
     pl.seed_everything(config.seed_training, workers=True)
+    pre_transforms = build_transformation(**config.pre_transforms.to_dict())
     model = training.create_model(config, pre_transforms, norm_dict)
-
-    trainer_kwargs = dict(num_sanity_val_steps=0)
-    val_check_interval = config.get('val_check_interval', None)
-    if val_check_interval is not None:
-        # Lightning requires the interval to fit inside one epoch.
-        val_check_interval = min(int(val_check_interval), len(train_loader))
-        trainer_kwargs['val_check_interval'] = val_check_interval
-        print(f'[Trainer] Validation every {val_check_interval} steps')
 
     trainer = training.build_trainer(
         config, project_dir, training.create_base_callbacks(config), logger,
-        **trainer_kwargs)
-
-    # Snapshot before fitting, so a crashed run still has one.
-    training.save_config_snapshot(config, project_dir, config_path)
+        num_train_batches=len(train_loader))
 
     pl.seed_everything(config.seed_training, workers=True)
     training.fit(trainer, model, train_loader, val_loader,

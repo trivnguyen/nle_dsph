@@ -22,73 +22,33 @@ from absl import flags
 from ml_collections import config_flags
 
 from nle_dsph import training
-from nle_dsph.training import (
-    create_model, prepare_data, save_config_snapshot,
-)
 from nle_dsph.transforms import build_transformation
 
 
 def main(config: ml_collections.ConfigDict, config_path: str = None):
     """Train the NLE model with wandb logging."""
-    resume_training = bool(config.get('checkpoint'))
     wandb_logger, project_dir = training.create_wandb_logger(config, tag='nle')
+    training.save_config_snapshot(config, project_dir, config_path)
+    checkpoint_path, norm_dict = training.resume_checkpoint(config, project_dir)
 
-    print(f"[Setup] Resume training: {resume_training}")
-    print(f"[Setup] Project directory: {project_dir}")
-
-    print(f"[Setup] Saving config snapshot to: {project_dir}")
-    save_config_snapshot(config, project_dir, config_path)
-
-    checkpoint_path = None
-    norm_dict = None
-    if resume_training:
-        checkpoint_path = training.get_checkpoint_path(config, project_dir)
-        print(f"[Checkpoint] Resuming from: {checkpoint_path}")
-        print("[Checkpoint] Reset optimizer: "
-              f"{config.get('reset_optimizer', False)}")
-
-        resume_checkpoint = torch.load(
-            checkpoint_path, map_location='cpu', weights_only=False)
-        norm_dict = resume_checkpoint['hyper_parameters']['norm_dict']
-        print("[Checkpoint] Reusing norm_dict from resumed checkpoint")
-
-    print("[Data] Loading datasets...")
-    train_loader, val_loader, norm_dict = prepare_data(
-        config, norm_dict=norm_dict)
-    print(f"[Data] Train batches: {len(train_loader)}, "
-          f"Val batches: {len(val_loader)}")
+    train_loader, val_loader, norm_dict = training.prepare_data(config, norm_dict=norm_dict)
+    print(f'[Data] Train batches: {len(train_loader)}, Val batches: {len(val_loader)}')
     if torch.cuda.is_available():
         # Release the data-preparation scratch on a shared GPU.
         torch.cuda.empty_cache()
 
-    print("[Transforms] Building pre-transforms...")
-    pre_transforms = build_transformation(**config.pre_transforms.to_dict())
-
-    print("[Model] Creating NLE model...")
     # Seed before model creation so the initialization is reproducible.
     pl.seed_everything(config.seed_training, workers=True)
-    model = create_model(config, pre_transforms, norm_dict)
+    pre_transforms = build_transformation(**config.pre_transforms.to_dict())
+    model = training.create_model(config, pre_transforms, norm_dict)
     summarize(model, max_depth=3)
-    training.report_param_counts(model)
-
-    wandb_logger.watch(model, log="all", log_freq=1000, log_graph=False)
+    wandb_logger.watch(model, log='all', log_freq=1000, log_graph=False)
 
     callbacks = training.create_base_callbacks(config)
-    print(f"[Callbacks] Created {len(callbacks)} callbacks")
-
-    trainer_kwargs = dict(num_sanity_val_steps=0)
-    vci = config.get('val_check_interval', None)
-    if vci is not None:
-        # Lightning requires the interval to fit inside one epoch.
-        vci = min(int(vci), len(train_loader))
-        trainer_kwargs['val_check_interval'] = vci
-        print(f"[Trainer] Validation every {vci} steps")
     trainer = training.build_trainer(
-        config, project_dir, callbacks, wandb_logger, **trainer_kwargs)
+        config, project_dir, callbacks, wandb_logger, num_train_batches=len(train_loader))
 
     pl.seed_everything(config.seed_training, workers=True)
-    print(f"[Seed] Training seed set to: {config.seed_training}")
-
     training.fit(
         trainer, model, train_loader, val_loader,
         checkpoint_path=checkpoint_path,
@@ -96,7 +56,7 @@ def main(config: ml_collections.ConfigDict, config_path: str = None):
     )
 
     wandb.finish()
-    print("[WandB] Finished")
+    print('[WandB] Finished')
 
 
 if __name__ == "__main__":

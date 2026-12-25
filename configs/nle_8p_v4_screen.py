@@ -17,15 +17,15 @@ deterministic validation set.
 from configs.nle_8p_v4_prod import get_config as _prod
 
 ARMS = {
-    'A': dict(num_transforms=4, hidden_features=[128, 128], num_bins=8,
+    'A': dict(transforms=4, hidden_features=[128, 128], bins=8,
               activation='tanh', ctx_hidden=[128, 128], ctx_out=64),
-    'B': dict(num_transforms=5, hidden_features=[256, 256], num_bins=16,
+    'B': dict(transforms=5, hidden_features=[256, 256], bins=16,
               activation='tanh', ctx_hidden=[256, 256], ctx_out=128),
-    'C': dict(num_transforms=8, hidden_features=[256, 256], num_bins=16,
+    'C': dict(transforms=8, hidden_features=[256, 256], bins=16,
               activation='tanh', ctx_hidden=[256, 256], ctx_out=128),
-    'D': dict(num_transforms=5, hidden_features=[256, 256], num_bins=16,
+    'D': dict(transforms=5, hidden_features=[256, 256], bins=16,
               activation='silu', ctx_hidden=[256, 256], ctx_out=128),
-    'E': dict(num_transforms=5, hidden_features=[256, 256], num_bins=16,
+    'E': dict(transforms=5, hidden_features=[256, 256], bins=16,
               activation='tanh', ctx_hidden=None, ctx_out=None),
 }
 
@@ -40,9 +40,9 @@ def get_config(arm='B'):
     config.tags = ['nle', 'screening', f'arm_{arm}']
     config.seed_training = 111
 
-    config.model.flows.num_transforms = a['num_transforms']
+    config.model.flows.transforms = a['transforms']
     config.model.flows.hidden_features = a['hidden_features']
-    config.model.flows.num_bins = a['num_bins']
+    config.model.flows.bins = a['bins']
     config.model.flows.activation = a['activation']
     if a['ctx_hidden'] is None:
         del config.model.context_embedding

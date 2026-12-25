@@ -209,11 +209,11 @@ def _split_by_galaxy(num_stars, train_frac, seed):
 
 
 def _compute_norm(pos, vel, theta, cond, pre_transform_kwargs,
-                  norm_max_stars=None, seed=0):
+                  norm_max_stars=None, seed=0, position='target'):
     """Normalization stats of these stars, see `compute_field_norm`."""
     return compute_field_norm(
         StarBatch(pos=pos, vel=vel, theta=theta, cond=cond),
-        max_stars=norm_max_stars, seed=seed, **pre_transform_kwargs)
+        max_stars=norm_max_stars, seed=seed, position=position, **pre_transform_kwargs)
 
 
 def _mask(t, m):
@@ -225,7 +225,7 @@ def prepare_dataloaders(
     node_feats, graph_feats, labels, cond_labels=None, train_frac=0.8,
     train_batch_size=1024, eval_batch_size=1024, num_workers=1,
     norm_dict=None, seed=0, pre_transform_kwargs=None,
-    norm_max_stars=None
+    norm_max_stars=None, position='target',
 ):
     """Train/val dataloaders of stars, split by galaxy.
 
@@ -245,6 +245,7 @@ def prepare_dataloaders(
         pre_transform_kwargs: kwargs of `build_transformation`, used
             only to measure `norm_dict`.
         norm_max_stars: See `compute_field_norm`.
+        position: NLE position input, see `compute_field_norm`.
 
     Returns:
         train_loader: DataLoader of raw training StarBatches.
@@ -261,7 +262,8 @@ def prepare_dataloaders(
         print('Computing norm_dict from training stars...')
         norm_dict = _compute_norm(
             pos[tr], vel[tr], theta[tr], _mask(cond, tr),
-            pre_transform_kwargs, norm_max_stars=norm_max_stars, seed=seed)
+            pre_transform_kwargs, norm_max_stars=norm_max_stars, seed=seed,
+            position=position)
 
     train_loader = DataLoader(
         StarDataset(pos[tr], vel[tr], theta[tr], _mask(cond, tr)),
@@ -277,7 +279,8 @@ def prepare_dataloaders(
 
 def prepare_test_dataloader(
     node_feats, graph_feats, labels, cond_labels=None, batch_size=1024,
-    num_workers=1, norm_dict=None, max_graphs=None, pre_transform_kwargs=None
+    num_workers=1, norm_dict=None, max_graphs=None, pre_transform_kwargs=None,
+    position='target',
 ):
     """Test dataloader of stars.
 
@@ -293,6 +296,7 @@ def prepare_test_dataloader(
         max_graphs: Use only the first `max_graphs` galaxies.
         pre_transform_kwargs: kwargs of `build_transformation`, used
             only to measure `norm_dict`.
+        position: NLE position input, see `compute_field_norm`.
 
     Returns:
         loader: DataLoader of the stars, in order.
@@ -304,7 +308,8 @@ def prepare_test_dataloader(
         node_feats, graph_feats, labels, cond_labels, max_graphs=max_graphs)
 
     if norm_dict is None:
-        norm_dict = _compute_norm(pos, vel, theta, cond, pre_transform_kwargs)
+        norm_dict = _compute_norm(pos, vel, theta, cond, pre_transform_kwargs,
+                                  position=position)
 
     loader = DataLoader(
         StarDataset(pos, vel, theta, cond),
@@ -511,7 +516,7 @@ def prepare_device_dataloaders(
     data, train_frac=0.8, train_batch_size=1024, eval_batch_size=1024,
     norm_dict=None, seed=0, pre_transform_kwargs=None, max_val_galaxies=None,
     deterministic_val=True, device='cuda', norm_chunk=65536,
-    norm_max_stars=None,
+    norm_max_stars=None, position='target',
 ):
     """Train/val iterables over stars on `device`, split by galaxy.
 
@@ -532,6 +537,7 @@ def prepare_device_dataloaders(
         device: Device holding the tensors.
         norm_chunk: Stars per chunk when measuring `norm_dict`.
         norm_max_stars: See `compute_field_norm`.
+        position: NLE position input, see `compute_field_norm`.
 
     Returns:
         train_loader: DeviceStarBatches of training stars.
@@ -596,7 +602,7 @@ def prepare_device_dataloaders(
                               None if jscale_gal is None
                               else jscale_gal[gid[train_idx].long()])),
                 batch_size=norm_chunk, max_stars=norm_max_stars,
-                seed=seed, **pre_transform_kwargs)
+                seed=seed, position=position, **pre_transform_kwargs)
         norm_dict = {k: [float(x) for x in v] for k, v in norm_dict.items()}
         if 'cuda' in str(device):
             torch.cuda.empty_cache()

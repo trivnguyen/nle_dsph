@@ -48,9 +48,9 @@ def get_config():
     # Conditional normalizing flow p(target | context).
     model.flows = ConfigDict()
     model.flows.flow_type = 'spline'
-    model.flows.num_transforms = 6
+    model.flows.transforms = 6
     model.flows.hidden_features = [64, 64]
-    model.flows.num_bins = 8
+    model.flows.bins = 8
     model.flows.activation = 'tanh'
 
     # Optional single MLP over the combined context before the flow.
@@ -58,7 +58,7 @@ def get_config():
     # model.context_embedding = ConfigDict()
     # model.context_embedding.hidden_sizes = [64, 64]
     # model.context_embedding.output_size = 32
-    # model.context_embedding.act_name = 'relu'
+    # model.context_embedding.activation = 'relu'
     # model.context_embedding.batch_norm = False
     # model.context_embedding.dropout = 0.0
 

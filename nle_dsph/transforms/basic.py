@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+import torch
 from torch import Tensor
 
 
@@ -68,3 +69,23 @@ class StarBatch:
             log_jscale=(None if self.log_jscale is None
                         else self.log_jscale.to(device)),
         )
+
+    def concat(self, fields) -> Tensor:
+        """Concatenate the named fields along columns.
+
+        Args:
+            fields: Field names, e.g. ['pos', 'theta', 'cond'].
+
+        Returns:
+            (B, total columns) tensor, fields in the given order.
+
+        Raises:
+            ValueError: If a named field is None.
+        """
+        columns = []
+        for field in fields:
+            value = getattr(self, field)
+            if value is None:
+                raise ValueError(f'batch.{field} is required but was None')
+            columns.append(value)
+        return torch.cat(columns, dim=1)

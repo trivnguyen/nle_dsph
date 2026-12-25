@@ -4,6 +4,7 @@ import numpy as np
 import torch
 
 from nle_dsph.transforms import (
+    RadiusFeatures,
     RandomProjection, StarBatch, build_transformation, compute_field_norm,
 )
 from run_tests import close, raises
@@ -158,3 +159,31 @@ def test_norm_dict_is_chunk_size_independent():
 
     for key in small:
         assert np.allclose(small[key], large[key], atol=1e-6), key
+
+
+def test_concat_keeps_field_order_and_refuses_missing_fields():
+    batch = make_batch(n_stars=8)
+    joined = batch.concat(['theta', 'cond'])
+    assert joined.shape == (8, 8)
+    assert torch.equal(joined[:, :7], batch.theta)
+    assert torch.equal(joined[:, 7:], batch.cond)
+    assert raises(ValueError, 'vel_error', batch.concat, ['vel_error'])
+
+
+def test_radius_features():
+    batch = StarBatch(pos=torch.tensor([[3.0, 4.0]]), vel=torch.zeros(1, 1))
+    log_r = RadiusFeatures()(batch).pos
+    with_direction = RadiusFeatures(with_direction=True)(batch).pos
+    assert close(float(log_r[0, 0]), float(np.log10(5.0 + 1e-6)))
+    assert torch.allclose(with_direction[0, 1:], torch.tensor([0.6, 0.8]))
+
+
+def test_radius_norm_is_measured_on_log_r():
+    """For a radius model the pos stats are those of log10 R."""
+    batch = make_batch(512)
+    norm = compute_field_norm(batch, batch_size=128, apply_projection=False,
+                              position='radius')
+    log_r = torch.log10(batch.pos.norm(dim=1) + 1e-6)
+    midrange = float((log_r.max() + log_r.min()) / 2)
+    assert len(norm['pos_loc']) == 1
+    assert close(norm['pos_loc'][0], midrange, rel=1e-6)

@@ -30,9 +30,9 @@ def get_config(arm='noisy'):
     config.train_frac = 0.95
     config.max_val_galaxies = 10_000
 
-    config.model.flows.num_transforms = 4
+    config.model.flows.transforms = 4
     config.model.flows.hidden_features = [128, 128]
-    config.model.flows.num_bins = 8
+    config.model.flows.bins = 8
     config.model.context_embedding.hidden_sizes = [128, 128]
     config.model.context_embedding.output_size = 64
 

@@ -7,7 +7,7 @@ import torch
 import torch.nn as nn
 import zuko
 
-from nle_dsph.transforms import StarBatch
+from nle_dsph.transforms import StarBatch, Standardize, radius_features
 from nle_dsph.utils import MLP, configure_optimizers, get_activation
 
 
@@ -27,13 +27,13 @@ class NLE(pl.LightningModule):
             `vel_error` in the context. False for a model trained on
             noiseless velocities, which takes batches with
             `vel_error=None`.
-        flows_args: Settings of the conditional zuko flow:
-            'flow_type' ('spline' for NSF, the default, or 'maf'),
-            'num_transforms', 'num_bins' (spline only), 'activation'
-            (a name for `get_activation`). Other keys, such as
-            'hidden_features', are passed to the zuko flow.
-        context_embedding_args: If given, keyword arguments of an MLP
-            that embeds the context before the flow.
+        flows_args: Keyword arguments of the zuko flow, e.g.
+            'transforms', 'bins', 'hidden_features', plus 'flow_type'
+            ('spline' for NSF, the default, or 'maf') and 'activation'
+            (a name for `get_activation`, default 'relu').
+        context_embedding_args: If given, keyword arguments of `MLP`
+            that embeds the context before the flow, with 'activation'
+            as a name (default 'relu').
         optimizer_args: Optimizer config for `configure_optimizers`.
         scheduler_args: LR scheduler config for
             `configure_optimizers`.
@@ -84,13 +84,25 @@ class NLE(pl.LightningModule):
 
         self.save_hyperparameters(ignore=['pre_transforms'])
 
-        for field in self.NORMALIZED_FIELDS:
-            loc = torch.tensor(norm_dict[f'{field}_loc'], dtype=torch.float32)
-            scale = torch.tensor(norm_dict[f'{field}_scale'], dtype=torch.float32)
-            self.register_buffer(f'{field}_loc', loc)
-            self.register_buffer(f'{field}_scale', scale)
+        # Radius models standardize the radius features, not (x, y).
+        self.radius_features = radius_features(position)
+        if position == 'radius' and len(norm_dict['pos_loc']) != 1:
+            raise ValueError("position='radius' needs pos stats of log10 R (1 column)")
+        if position == 'radius_angle' and len(norm_dict['pos_loc']) != 3:
+            raise ValueError("position='radius_angle' needs pos stats of "
+                             "(log10 R, X/R, Y/R) (3 columns)")
 
+        self.standardize = Standardize(norm_dict, self.NORMALIZED_FIELDS)
         self._setup_model()
+
+    @property
+    def vel_scale(self) -> torch.Tensor:
+        """Velocity scale of the standardization, (k,) in km/s.
+
+        `log_prob` is a density per standardized velocity; subtract
+        log(vel_scale) for a density per km/s.
+        """
+        return self.standardize.vel_scale
 
     @classmethod
     def _position_from_flags(cls, settings) -> str:
@@ -118,8 +130,122 @@ class NLE(pl.LightningModule):
         return cls._POSITION_FROM_FLAGS[flags]
 
     @classmethod
+    def _rename_old_settings(cls, hparams: dict) -> bool:
+        """Rename settings of older configs and checkpoints, in place.
+
+        The position flags become `position`, and `num_transforms`,
+        `num_bins` (flow) and `act_name` (context MLP) take the names
+        of the arguments they are passed to.
+
+        Args:
+            hparams: `NLE` keyword arguments.
+
+        Returns:
+            True if any setting was renamed.
+        """
+        renamed = False
+
+        has_old_flags = any(name in hparams for name in cls._POSITION_FLAGS)
+        if has_old_flags:
+            hparams['position'] = cls._position_from_flags(hparams)
+            for name in cls._POSITION_FLAGS:
+                hparams.pop(name, None)
+            renamed = True
+
+        flows_args = hparams.get('flows_args') or {}
+        if 'num_transforms' in flows_args:
+            flows_args['transforms'] = flows_args.pop('num_transforms')
+            renamed = True
+        if 'num_bins' in flows_args:
+            flows_args['bins'] = flows_args.pop('num_bins')
+            renamed = True
+
+        mlp_args = hparams.get('context_embedding_args') or {}
+        if 'act_name' in mlp_args:
+            mlp_args['activation'] = mlp_args.pop('act_name')
+            renamed = True
+
+        return renamed
+
+    @classmethod
+    def _set_fixed_radius_norm(cls, checkpoint: dict) -> bool:
+        """Give an old radius-model checkpoint its fixed radius stats.
+
+        Old radius models scaled log10 R as log10 R + 1 inside the
+        model and stored the (x, y) stats as pos stats. The equivalent
+        pos stats of the radius features are loc -1 and scale 1 for
+        log10 R, loc 0 and scale 1 for X/R and Y/R. Both
+        `hyper_parameters['norm_dict']` and the pos buffers of
+        `standardize` are set, in place. Run after
+        `_move_old_norm_buffers`.
+
+        Args:
+            checkpoint: Loaded Lightning checkpoint dict.
+
+        Returns:
+            True if the checkpoint was changed.
+        """
+        hparams = checkpoint['hyper_parameters']
+        norm_dict = hparams['norm_dict']
+        is_old_radius_model = (hparams['position'] in cls.RADIUS_INPUTS
+                               and len(norm_dict['pos_loc']) == 2)
+        if not is_old_radius_model:
+            return False
+
+        if hparams['position'] == 'radius':
+            pos_loc = [-1.0]
+            pos_scale = [1.0]
+        else:
+            pos_loc = [-1.0, 0.0, 0.0]
+            pos_scale = [1.0, 1.0, 1.0]
+        norm_dict['pos_loc'] = pos_loc
+        norm_dict['pos_scale'] = pos_scale
+        state_dict = checkpoint['state_dict']
+        state_dict['standardize.pos_loc'] = torch.tensor(pos_loc, dtype=torch.float32)
+        state_dict['standardize.pos_scale'] = torch.tensor(pos_scale, dtype=torch.float32)
+        return True
+
+    @classmethod
+    def _move_old_norm_buffers(cls, checkpoint: dict) -> bool:
+        """Rename `<field>_loc/scale` buffers to `standardize.<...>`, in place.
+
+        Args:
+            checkpoint: Loaded Lightning checkpoint dict.
+
+        Returns:
+            True if any buffer was renamed.
+        """
+        state_dict = checkpoint['state_dict']
+        moved = False
+        for field in cls.NORMALIZED_FIELDS:
+            for name in (f'{field}_loc', f'{field}_scale'):
+                if name in state_dict:
+                    state_dict[f'standardize.{name}'] = state_dict.pop(name)
+                    moved = True
+        return moved
+
+    @classmethod
+    def _convert_old_checkpoint(cls, checkpoint: dict) -> bool:
+        """Bring a checkpoint saved by older code to the current format.
+
+        Renames old settings, moves the normalization buffers into
+        `standardize`, and gives old radius models their fixed radius
+        stats. In place, and a no-op for a current checkpoint.
+
+        Args:
+            checkpoint: Loaded Lightning checkpoint dict.
+
+        Returns:
+            True if anything was changed.
+        """
+        renamed = cls._rename_old_settings(checkpoint['hyper_parameters'])
+        moved = cls._move_old_norm_buffers(checkpoint)
+        radius_fixed = cls._set_fixed_radius_norm(checkpoint)
+        return renamed or moved or radius_fixed
+
+    @classmethod
     def load_from_checkpoint(cls, checkpoint_path, map_location=None, **kwargs):
-        """Load a checkpoint, including ones saved with the old flags.
+        """Load a checkpoint, including ones saved in the old format.
 
         Args:
             checkpoint_path: Path to a Lightning checkpoint.
@@ -130,15 +256,19 @@ class NLE(pl.LightningModule):
             The loaded `NLE`.
         """
         checkpoint = torch.load(checkpoint_path, map_location=map_location, weights_only=False)
-        hparams = checkpoint['hyper_parameters']
-        if 'position' not in hparams:
-            hparams['position'] = cls._position_from_flags(hparams)
-            for name in cls._POSITION_FLAGS:
-                hparams.pop(name, None)
+        cls._convert_old_checkpoint(checkpoint)
         buffer = io.BytesIO()
         torch.save(checkpoint, buffer)
         buffer.seek(0)
         return super().load_from_checkpoint(buffer, map_location=map_location, **kwargs)
+
+    def on_load_checkpoint(self, checkpoint: dict) -> None:
+        """Lightning hook: convert an old checkpoint before its weights load.
+
+        Covers `Trainer.fit(ckpt_path=...)`, which does not go through
+        `load_from_checkpoint`.
+        """
+        self._convert_old_checkpoint(checkpoint)
 
     def _setup_model(self):
         """Set up the field layout, optional context MLP, and flow."""
@@ -151,119 +281,74 @@ class NLE(pl.LightningModule):
         if self.condition_on_error:
             self.context_fields.append('vel_error')
 
-        target_size = sum(self._field_size(field) for field in self.target_fields)
-        context_size = sum(self._field_size(field) for field in self.context_fields)
+        target_size = sum(len(self.norm_dict[f'{field}_loc']) for field in self.target_fields)
+        context_size = sum(len(self.norm_dict[f'{field}_loc']) for field in self.context_fields)
 
+        # Set up the context embedding MLP
         if self.context_embedding_args:
-            args = dict(self.context_embedding_args)
-            act = get_activation(args.pop('act_name', 'relu'), args.pop('act_args', None))
-            self.context_embedding = MLP(input_size=context_size, act=act, **args)
+            mlp_args = dict(self.context_embedding_args)
+            mlp_args['activation'] = get_activation(mlp_args.get('activation', 'relu'))
+            self.context_embedding = MLP(input_size=context_size, **mlp_args)
             flow_context_size = self.context_embedding.output_size
         else:
             self.context_embedding = nn.Identity()
             flow_context_size = context_size
 
-        args = dict(self.flows_args)
-        flow_type = args.pop('flow_type', 'spline')
-        num_bins = args.pop('num_bins', None)
-        if 'num_transforms' in args:
-            args['transforms'] = args.pop('num_transforms')
-        activation = args.pop('activation', None)
-        if activation is not None:
-            args['activation'] = get_activation(activation, return_instance=False)
+        # Set up the flow
+        flow_args = dict(self.flows_args)
+        flow_type = flow_args.pop('flow_type', 'spline')
+        flow_args['activation'] = get_activation(flow_args.get('activation', 'relu'))
         if flow_type == 'spline':
-            if num_bins is not None:
-                args['bins'] = num_bins
-            self.flow = zuko.flows.NSF(target_size, flow_context_size, **args)
+            self.flow = zuko.flows.NSF(target_size, flow_context_size, **flow_args)
         elif flow_type == 'maf':
-            self.flow = zuko.flows.MAF(target_size, flow_context_size, **args)
+            self.flow = zuko.flows.MAF(target_size, flow_context_size, **flow_args)
         else:
             raise ValueError(f"Unknown flow_type: {flow_type!r} (use 'spline'/'maf')")
 
+        # Print out some dimensions
+        target_names = ','.join(self.target_fields)
+        context_names = ','.join(self.context_fields)
+        n_flow = sum(p.numel() for p in self.flow.parameters())
         if self.context_embedding_args:
             n_ctx = sum(p.numel() for p in self.context_embedding.parameters())
             print(f"[NLE] Context MLP {context_size} -> {flow_context_size} "
                   f"with {n_ctx:,} parameters")
-        target_names = ','.join(self.target_fields)
-        context_names = ','.join(self.context_fields)
         print(f"[NLE] Modeling p({target_names} | {context_names})")
-        n_flow = sum(p.numel() for p in self.flow.parameters())
         print(f"[NLE] Flow built with {n_flow:,} parameters")
 
-    def _field_size(self, field: str) -> int:
-        """Number of columns of `field` as it enters the flow."""
-        if field == 'pos' and self.position == 'radius':
-            return 1  # log10 R
-        if field == 'pos' and self.position == 'radius_angle':
-            return 3  # log10 R, X/R, Y/R
-        return len(self.norm_dict[f'{field}_loc'])
-
     def _normalize(self, batch: StarBatch) -> StarBatch:
-        """Normalize every present field to the training scale."""
-        def norm(field, value):
-            if value is None:
-                return None
-            if field == 'pos' and self.position in self.RADIUS_INPUTS:
-                # Fixed scaling of log10(R / kpc), not from norm_dict.
-                radius = value.norm(dim=1, keepdim=True)
-                log_r = torch.log10(radius + 1e-6)
-                if self.position == 'radius':
-                    return (log_r + 1.0) / 1.0
-                direction = value / radius.clamp_min(1e-12)
-                return torch.cat([(log_r + 1.0) / 1.0, direction], dim=1)
-            loc = getattr(self, f'{field}_loc')
-            scale = getattr(self, f'{field}_scale')
-            return (value - loc) / scale
-
-        return StarBatch(
-            pos=norm('pos', batch.pos),
-            vel=norm('vel', batch.vel),
-            vel_error=norm('vel_error', batch.vel_error),
-            theta=norm('theta', batch.theta),
-            cond=norm('cond', batch.cond),
-        )
-
-    def _assemble(self, batch: StarBatch, fields) -> torch.Tensor:
-        cols = []
-        for field in fields:
-            value = getattr(batch, field)
-            if value is None:
-                raise ValueError(f'batch.{field} is required but was None')
-            cols.append(value)
-        return torch.cat(cols, dim=1)
+        """Radius features (radius models), then standardization."""
+        if self.radius_features is not None and batch.pos is not None:
+            batch = self.radius_features(batch)
+        return self.standardize(batch)
 
     def _flow_log_prob(self, norm_batch: StarBatch) -> torch.Tensor:
         """log p(target | context) for a normalized StarBatch."""
-        target = self._assemble(norm_batch, self.target_fields)
-        context = self.context_embedding(self._assemble(norm_batch, self.context_fields))
+        target = norm_batch.concat(self.target_fields)
+        context = self.context_embedding(norm_batch.concat(self.context_fields))
         return self.flow(context).log_prob(target)
 
-    def _prepare_batch(self, batch: StarBatch) -> StarBatch:
-        """Augment (projection, noise) and normalize a training batch.
+    def _loss(self, batch: StarBatch) -> torch.Tensor:
+        """Mean negative log-likelihood of a raw training batch.
 
-        Batches flagged `transformed` are only normalized.
+        The augmentation pipeline runs first, unless the batch is
+        flagged `transformed`.
         """
         if self.pre_transforms is not None and not batch.transformed:
             batch = self.pre_transforms(batch)
-        return self._normalize(batch)
+        return -self._flow_log_prob(self._normalize(batch)).mean()
 
     def training_step(self, batch, batch_idx):
-        """Lightning training step on the negative log-likelihood.
-
-        Each batch is first passed through the transformation pipeline.
-        """
-        loss = -self._flow_log_prob(self._prepare_batch(batch)).mean()
+        """Lightning training step: log and return the loss."""
+        loss = self._loss(batch)
         self.log('train/loss', loss, on_step=True, on_epoch=True, prog_bar=True, logger=True,
                  batch_size=batch.pos.shape[0], sync_dist=True)
         return loss
 
     def validation_step(self, batch, batch_idx):
-        """Lightning validation step on the negative log-likelihood.
-
-        Each batch is first passed through the transformation pipeline.
-        """
+        """Lightning validation step: log and return the loss in fp32."""
         with torch.autocast(device_type=self.device.type, enabled=False):
-            loss = -self._flow_log_prob(self._prepare_batch(batch)).mean()
+            loss = self._loss(batch)
         self.log('val/loss', loss, on_step=False, on_epoch=True, prog_bar=True, logger=True,
                  batch_size=batch.pos.shape[0], sync_dist=True)
         return loss
@@ -300,10 +385,7 @@ class NLE(pl.LightningModule):
         """
         self.eval()
         norm_batch = self._normalize(batch.to(self.device))
-        context = self.context_embedding(self._assemble(norm_batch, self.context_fields))
+        context = self.context_embedding(norm_batch.concat(self.context_fields))
         samples = self.flow(context).sample((num_samples,))
-
-        loc = torch.cat([getattr(self, f'{f}_loc') for f in self.target_fields])
-        scale = torch.cat([getattr(self, f'{f}_scale') for f in self.target_fields])
-        samples = samples * scale + loc
+        samples = self.standardize.inverse(self.target_fields, samples)
         return samples.transpose(0, 1)

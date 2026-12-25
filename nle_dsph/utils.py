@@ -1,28 +1,24 @@
 """Model construction helpers: activation, MLP, optimizer, scheduler."""
 
 import math
-from functools import partial
 
 import torch
 import torch.nn as nn
 
 
-def get_activation(act, act_args=None, return_instance=True):
-    """Get an activation by name, as a class or an instance.
+def get_activation(name: str) -> type:
+    """Activation class by name.
 
     Args:
-        act: Activation name, e.g. 'relu' or 'leaky_relu'.
-        act_args: Optional keyword arguments of the activation.
-        return_instance: If False, return the class (or a partial
-            binding `act_args`).
+        name: Activation name, e.g. 'relu' or 'leaky_relu'.
 
     Returns:
-        The activation instance, or its class.
+        The activation class, e.g. `nn.ReLU`.
 
     Raises:
-        ValueError: If `act` is unknown.
+        ValueError: If `name` is unknown.
     """
-    key = act.lower().replace('-', '').replace('_', '')
+    key = name.lower().replace('-', '').replace('_', '')
     mapping = {
         'identity': nn.Identity,
         'relu': nn.ReLU,
@@ -35,13 +31,9 @@ def get_activation(act, act_args=None, return_instance=True):
         'prelu': nn.PReLU,
         'selu': nn.SELU,
     }
-    act_cls = mapping.get(key)
-    if act_cls is None:
-        raise ValueError(f'Unknown activation function: {act}')
-
-    if return_instance:
-        return act_cls(**act_args) if act_args else act_cls()
-    return partial(act_cls, **act_args) if act_args else act_cls
+    if key not in mapping:
+        raise ValueError(f'Unknown activation function: {name}')
+    return mapping[key]
 
 
 class MLP(nn.Module):
@@ -51,7 +43,8 @@ class MLP(nn.Module):
         input_size: Number of input features.
         output_size: Number of output features.
         hidden_sizes: Sizes of the hidden layers.
-        act: Activation instance, e.g. `nn.ReLU()`.
+        activation: Activation class, e.g. `nn.ReLU`, instantiated for
+            each layer.
         batch_norm: Whether to use batch normalization.
         dropout: Dropout probability.
     """
@@ -61,7 +54,7 @@ class MLP(nn.Module):
         input_size,
         output_size,
         hidden_sizes=(512,),
-        act=nn.ReLU(),
+        activation=nn.ReLU,
         batch_norm=False,
         dropout=0.0,
     ):
@@ -74,7 +67,7 @@ class MLP(nn.Module):
         layers = []
         for i in range(len(layer_sizes) - 1):
             layers.append(nn.Linear(layer_sizes[i], layer_sizes[i + 1]))
-            layers.append(act)
+            layers.append(activation())
             if batch_norm:
                 layers.append(nn.BatchNorm1d(layer_sizes[i + 1]))
             if dropout > 0:

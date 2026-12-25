@@ -83,9 +83,8 @@ def main() -> None:
                     vel_error=err[sl].view(-1, 1), theta=theta[gid[sl]],
                     cond=lrs[gid[sl]].view(-1, 1)).to(device)
                 norm = model._normalize(batch)
-                target = model._assemble(norm, model.target_fields)
-                context = model.context_embedding(
-                    model._assemble(norm, model.context_fields))
+                target = norm.concat(model.target_fields)
+                context = model.context_embedding(norm.concat(model.context_fields))
                 dist = model.flow(context)
                 lp.append(dist.log_prob(target).cpu())
                 z.append(dist.transform(target).cpu().squeeze(1))

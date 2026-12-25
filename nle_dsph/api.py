@@ -99,6 +99,7 @@ def train(config, config_path=None):
         print(f'[Checkpoint] Reset optimizer: {reset}')
         resumed = torch.load(checkpoint_path, map_location='cpu',
                              weights_only=False)
+        NLE._convert_old_checkpoint(resumed)
         norm_dict = resumed['hyper_parameters']['norm_dict']
         print('[Checkpoint] Reusing norm_dict from resumed checkpoint')
 

@@ -6,6 +6,7 @@ from .basic import StarBatch
 from .projection import RandomProjection
 from .rotation import AddRotation
 from .uncertainty import UncertaintySampler
+from .features import radius_features
 
 
 class Compose:
@@ -81,14 +82,14 @@ def build_transformation(
 
 def compute_field_norm(
     batch: StarBatch, batch_size: int = 4096, max_stars: int = None,
-    seed: int = 0, **pre_transform_kwargs
+    seed: int = 0, position: str = 'target', **pre_transform_kwargs
 ) -> dict:
     """Measure the loc/scale normalization of each StarBatch field.
 
     Each field is mapped to ~[-1, 1]: loc is the midrange and scale the
     half-range of each component, floored at 1e-6. pos, vel and
-    vel_error are measured after the observation pipeline, theta and
-    cond on the input.
+    vel_error are measured after the observation pipeline, pos as the
+    radius features for a radius model, theta and cond on the input.
 
     Args:
         batch: Raw StarBatch with `pos`, `vel` and `theta` set. theta
@@ -97,6 +98,8 @@ def compute_field_norm(
         max_stars: Measure the pos/vel/vel_error stats on at most this
             many randomly drawn stars. theta and cond stay exact.
         seed: Seed of that subsample.
+        position: NLE position input. For 'radius' and 'radius_angle'
+            the pos stats are those of the radius features.
         **pre_transform_kwargs: kwargs of `build_transformation`.
 
     Returns:
@@ -105,6 +108,7 @@ def compute_field_norm(
         includes the labels appended by the transforms.
     """
     pipeline = build_transformation(**pre_transform_kwargs)
+    features = radius_features(position)
 
     # running per-component min/max over the transformed chunks
     pos_source, vel_source = batch.pos, batch.vel
@@ -136,6 +140,8 @@ def compute_field_norm(
             log_jscale=(None if jscale_source is None
                         else jscale_source[start:stop]))
         out = pipeline(chunk)
+        if features is not None:
+            out = features(out)
         _update('pos', out.pos)
         _update('vel', out.vel)
         _update('vel_error',

@@ -262,6 +262,40 @@ def save_config_snapshot(
         shutil.copy2(config_path, snapshot_dir / 'config_snapshot.py')
 
 
+def _model_args(config: ml_collections.ConfigDict) -> dict:
+    """Position, flow and context-MLP settings of `config.model`.
+
+    Old setting names are renamed, with a FutureWarning.
+
+    Args:
+        config: Training config.
+
+    Returns:
+        Keyword arguments of `NLE`: `flows_args`,
+        `context_embedding_args` and, if set, `position`.
+    """
+    context_embedding = config.model.get('context_embedding', None)
+    if context_embedding is not None:
+        context_embedding = context_embedding.to_dict()
+
+    model_args = {
+        'flows_args': config.model.flows.to_dict(),
+        'context_embedding_args': context_embedding,
+    }
+    if 'position' in config.model:
+        model_args['position'] = config.model.position
+    for name in NLE._POSITION_FLAGS:
+        if name in config.model:
+            model_args[name] = config.model[name]
+    if NLE._rename_old_settings(model_args):
+        warnings.warn(
+            'config.model uses old setting names (condition_on_position/radius/angle, '
+            'flows.num_transforms, flows.num_bins, context_embedding.act_name). Use '
+            'position, flows.transforms, flows.bins and context_embedding.activation.',
+            FutureWarning, stacklevel=2)
+    return model_args
+
+
 def prepare_data(config: ml_collections.ConfigDict, norm_dict=None):
     """Load data and build the train/val dataloaders.
 
@@ -278,6 +312,7 @@ def prepare_data(config: ml_collections.ConfigDict, norm_dict=None):
         ValueError: If `apply_rotation` is set without
             `data_on_device`.
     """
+    position = _model_args(config).get('position', 'target')
     if config.pre_transforms.get('apply_rotation', False) and not config.get(
             'data_on_device', False):
         raise ValueError('apply_rotation is only wired into the device data '
@@ -304,6 +339,7 @@ def prepare_data(config: ml_collections.ConfigDict, norm_dict=None):
             norm_max_stars=config.get('norm_max_stars', None),
             deterministic_val=config.get('deterministic_val', True),
             device=device,
+            position=position,
         )
 
     node_feats, graph_feats = datasets.read_datasets(
@@ -328,6 +364,7 @@ def prepare_data(config: ml_collections.ConfigDict, norm_dict=None):
         norm_dict=norm_dict,
         pre_transform_kwargs=config.pre_transforms.to_dict(),
         norm_max_stars=config.get('norm_max_stars', None),
+        position=position,
     )
 
     return train_loader, val_loader, norm_dict
@@ -348,27 +385,11 @@ def create_model(
         The untrained NLE.
     """
     print("[Model] Creating NLE model...")
-    if 'position' in config.model:
-        position = config.model.position
-    else:
-        warnings.warn(
-            'config.model.condition_on_position, condition_on_radius and '
-            'condition_on_angle are deprecated. Set config.model.position.',
-            FutureWarning, stacklevel=2)
-        position = NLE._position_from_flags(config.model)
-
-    context_embedding = config.model.get('context_embedding', None)
-    if context_embedding is not None:
-        context_embedding = context_embedding.to_dict()
-
     return NLE(
         norm_dict=norm_dict,
-        position=position,
-        condition_on_error=config.pre_transforms.get(
-            'apply_uncertainty', True),
-        flows_args=config.model.flows.to_dict(),
-        context_embedding_args=context_embedding,
+        condition_on_error=config.pre_transforms.get('apply_uncertainty', True),
         optimizer_args=config.optimizer.to_dict(),
         scheduler_args=config.scheduler.to_dict(),
         pre_transforms=pre_transforms,
+        **_model_args(config),
     )

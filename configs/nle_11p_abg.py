@@ -56,14 +56,14 @@ def get_config():
     model.position = 'radius'
     model.flows = ConfigDict()
     model.flows.flow_type = 'spline'
-    model.flows.num_transforms = 4
+    model.flows.transforms = 4
     model.flows.hidden_features = [128, 128]
-    model.flows.num_bins = 8
+    model.flows.bins = 8
     model.flows.activation = 'tanh'
     model.context_embedding = ConfigDict()
     model.context_embedding.hidden_sizes = [128, 128]
     model.context_embedding.output_size = 64
-    model.context_embedding.act_name = 'relu'
+    model.context_embedding.activation = 'relu'
     model.context_embedding.batch_norm = False
     model.context_embedding.dropout = 0.0
 

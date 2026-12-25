@@ -1,14 +1,17 @@
 """Batch of stars passed between the readers, the pipeline and the NLE."""
 
-from dataclasses import dataclass
+import dataclasses
 
 import torch
 from torch import Tensor
 
 
-@dataclass
+@dataclasses.dataclass
 class StarBatch:
     """A batch of stars, one per row, in unnormalized units.
+
+    `compute_field_norm` also takes theta and cond with one row per
+    galaxy.
 
     Attributes:
         pos: (B, 3) Cartesian positions; (B, 2) sky positions after
@@ -24,7 +27,8 @@ class StarBatch:
         transformed: True once the observation pipeline has been
             applied.
         log_jscale: (B, 1) log10 of the host galaxy's angular-momentum
-            scale R_h sigma_3D [kpc km/s]. None when unused.
+            scale R_h sigma_3D [kpc km/s]. None unless the rotation
+            augmentation is on.
     """
 
     pos: Tensor
@@ -35,19 +39,19 @@ class StarBatch:
     transformed: bool = False
     log_jscale: Tensor | None = None
 
+    def _map(self, function) -> "StarBatch":
+        """New StarBatch with `function` applied to every tensor field."""
+        values = {}
+        for field in dataclasses.fields(self):
+            value = getattr(self, field.name)
+            if isinstance(value, Tensor):
+                value = function(value)
+            values[field.name] = value
+        return StarBatch(**values)
+
     def clone(self) -> "StarBatch":
         """Return a deep copy."""
-        return StarBatch(
-            pos=self.pos.clone(),
-            vel=self.vel.clone(),
-            vel_error=(None if self.vel_error is None
-                       else self.vel_error.clone()),
-            theta=None if self.theta is None else self.theta.clone(),
-            cond=None if self.cond is None else self.cond.clone(),
-            transformed=self.transformed,
-            log_jscale=(None if self.log_jscale is None
-                        else self.log_jscale.clone()),
-        )
+        return self._map(lambda value: value.clone())
 
     def to(self, device) -> "StarBatch":
         """Move all present tensor fields to `device`.
@@ -58,17 +62,7 @@ class StarBatch:
         Returns:
             New StarBatch on `device`.
         """
-        return StarBatch(
-            pos=self.pos.to(device),
-            vel=self.vel.to(device),
-            vel_error=(None if self.vel_error is None
-                       else self.vel_error.to(device)),
-            theta=None if self.theta is None else self.theta.to(device),
-            cond=None if self.cond is None else self.cond.to(device),
-            transformed=self.transformed,
-            log_jscale=(None if self.log_jscale is None
-                        else self.log_jscale.to(device)),
-        )
+        return self._map(lambda value: value.to(device))
 
     def __getitem__(self, rows) -> "StarBatch":
         """Select rows of every present tensor field.
@@ -79,15 +73,27 @@ class StarBatch:
         Returns:
             New StarBatch with the selected stars.
         """
-        return StarBatch(
-            pos=self.pos[rows],
-            vel=self.vel[rows],
-            vel_error=None if self.vel_error is None else self.vel_error[rows],
-            theta=None if self.theta is None else self.theta[rows],
-            cond=None if self.cond is None else self.cond[rows],
-            transformed=self.transformed,
-            log_jscale=None if self.log_jscale is None else self.log_jscale[rows],
-        )
+        return self._map(lambda value: value[rows])
+
+    @classmethod
+    def cat(cls, batches) -> "StarBatch":
+        """Join batches along the stars, like torch.cat.
+
+        Args:
+            batches: StarBatches with the same fields set.
+
+        Returns:
+            New StarBatch with the stars of all batches, in order, and
+            the `transformed` flag of the first.
+        """
+        values = {}
+        for field in dataclasses.fields(cls):
+            first = getattr(batches[0], field.name)
+            if isinstance(first, Tensor):
+                values[field.name] = torch.cat([getattr(batch, field.name) for batch in batches])
+            else:
+                values[field.name] = first
+        return cls(**values)
 
     def concat(self, fields) -> Tensor:
         """Concatenate the named fields along columns.

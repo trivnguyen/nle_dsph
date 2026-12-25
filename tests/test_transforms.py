@@ -119,7 +119,7 @@ def test_uncertainty_requires_its_arguments():
 def test_norm_dict_has_a_loc_and_a_positive_scale_for_every_field():
     """The norm dict has a loc and a positive scale for every field."""
     norm = compute_field_norm(
-        make_batch(1024), batch_size=256, apply_projection=True,
+        make_batch(1024), chunk_size=256, apply_projection=True,
         apply_uncertainty=True, uncertainty_args=UNCERTAINTY_ARGS)
 
     for field in ('pos', 'vel', 'vel_error', 'theta', 'cond'):
@@ -130,7 +130,7 @@ def test_norm_dict_has_a_loc_and_a_positive_scale_for_every_field():
 def test_norm_dict_scale_is_floored_for_an_unperturbed_component():
     """vel_error_scale is positive without a noise model."""
     norm = compute_field_norm(
-        make_batch(256), batch_size=128, apply_projection=True,
+        make_batch(256), chunk_size=128, apply_projection=True,
         apply_uncertainty=False)
 
     assert np.all(np.asarray(norm['vel_error_scale']) > 0)
@@ -140,7 +140,7 @@ def test_norm_dict_maps_theta_onto_minus_one_to_one():
     """The theta norm maps the sampled box onto [-1, 1]."""
     batch = make_batch(2048)
     norm = compute_field_norm(
-        batch, batch_size=512, apply_projection=True,
+        batch, chunk_size=512, apply_projection=True,
         apply_uncertainty=True, uncertainty_args=UNCERTAINTY_ARGS)
 
     scaled = ((batch.theta - torch.tensor(norm['theta_loc']))
@@ -154,8 +154,8 @@ def test_norm_dict_is_chunk_size_independent():
     batch = make_batch(1024)
     kwargs = dict(apply_projection=False, apply_uncertainty=False)
 
-    small = compute_field_norm(batch, batch_size=64, **kwargs)
-    large = compute_field_norm(batch, batch_size=1024, **kwargs)
+    small = compute_field_norm(batch, chunk_size=64, **kwargs)
+    large = compute_field_norm(batch, chunk_size=1024, **kwargs)
 
     for key in small:
         assert np.allclose(small[key], large[key], atol=1e-6), key
@@ -181,7 +181,7 @@ def test_radius_features():
 def test_radius_norm_is_measured_on_log_r():
     """For a radius model the pos stats are those of log10 R."""
     batch = make_batch(512)
-    norm = compute_field_norm(batch, batch_size=128, apply_projection=False,
+    norm = compute_field_norm(batch, chunk_size=128, apply_projection=False,
                               position='radius')
     log_r = torch.log10(batch.pos.norm(dim=1) + 1e-6)
     midrange = float((log_r.max() + log_r.min()) / 2)

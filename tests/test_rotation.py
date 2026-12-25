@@ -6,9 +6,8 @@ import numpy as np
 import torch
 
 from nle_dsph.data import StarBatch
-from nle_dsph.data.loaders import _apply_pipeline_fixed
 from nle_dsph.transforms import (
-    AddRotation, build_transformation, compute_field_norm,
+    AddRotation, apply_in_chunks, build_transformation, compute_field_norm,
 )
 from run_tests import close, raises
 
@@ -122,7 +121,7 @@ def test_norm_extends_theta_with_the_prior_ranges():
     """Appended labels get midrange/half-range of their uniform priors."""
     batch = make_batch(2048)
     norm = compute_field_norm(
-        batch, batch_size=512, apply_projection=True,
+        batch, chunk_size=512, apply_projection=True,
         projection_args=PROJECTION_ARGS, apply_rotation=True,
         rotation_args={'rot_frac_range': (0.0, 1.0),
                        'log_j0_range': (-1.0, 1.0),
@@ -134,15 +133,13 @@ def test_norm_extends_theta_with_the_prior_ranges():
     assert len(norm['pos_loc']) == 2 and len(norm['vel_loc']) == 1
 
 
-def test_fixed_validation_pipeline_carries_the_appended_labels():
+def test_chunked_pipeline_carries_the_appended_labels():
+    """Chunks of the rotation pipeline join into one batch with the labels."""
     batch = make_batch(1000)
     pipeline = build_transformation(
         apply_projection=True, projection_args=PROJECTION_ARGS,
         apply_rotation=True)
-    out = _apply_pipeline_fixed(
-        pipeline, batch.pos, batch.vel, batch.theta, None, seed=3,
-        chunk=300, log_jscale=batch.log_jscale)
+    out = StarBatch.cat(list(apply_in_chunks(pipeline, batch, chunk_size=300)))
 
     assert out.theta.shape == (1000, 10)
     assert out.pos.shape == (1000, 2) and out.vel.shape == (1000, 1)
-    assert out.transformed

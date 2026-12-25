@@ -118,7 +118,8 @@ def read_dataset_tensors(root, name, num_datasets, labels, cond_labels=None, ini
     Returns:
         Dict of `pos`, `vel` (S, 3), `theta` (G, n_labels), `cond`
         (G, n_cond) or None, `num_stars` (G,) and `log_jscale` (G, 1),
-        the column `stellar_log_jscale`, for S stars in G galaxies.
+        the column `stellar_log_jscale` or None if the dataset has no
+        such column, for S stars in G galaxies.
     """
     star_features, gal_features = read_dataset_arrays(root, name, num_datasets, init)
 
@@ -126,10 +127,12 @@ def read_dataset_tensors(root, name, num_datasets, labels, cond_labels=None, ini
     cond = None
     if cond_labels:
         cond = torch.from_numpy(np.column_stack([gal_features[key] for key in cond_labels]))
-    log_jscale = gal_features['stellar_log_jscale']
+    log_jscale = None
+    if 'stellar_log_jscale' in gal_features:
+        log_jscale = torch.from_numpy(gal_features['stellar_log_jscale'][:, None])
 
     return dict(pos=torch.from_numpy(star_features['pos']),
                 vel=torch.from_numpy(star_features['vel']),
                 theta=torch.from_numpy(theta), cond=cond,
                 num_stars=gal_features['num_stars'],
-                log_jscale=torch.from_numpy(log_jscale[:, None]))
+                log_jscale=log_jscale)

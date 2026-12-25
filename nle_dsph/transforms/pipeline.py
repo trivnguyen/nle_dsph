@@ -25,6 +25,21 @@ class Compose:
         return batch
 
 
+def apply_in_chunks(pipeline, batch: StarBatch, chunk_size: int):
+    """Apply `pipeline` to consecutive chunks of `batch`.
+
+    Args:
+        pipeline: Callable mapping a StarBatch to a StarBatch.
+        batch: StarBatch, one row per star.
+        chunk_size: Stars per call of `pipeline`.
+
+    Yields:
+        The transformed chunks, in order.
+    """
+    for start in range(0, len(batch.pos), chunk_size):
+        yield pipeline(batch[start:start + chunk_size])
+
+
 def build_transformation(
     apply_projection: bool = True,
     projection_args: dict = None,
@@ -81,8 +96,8 @@ def build_transformation(
 
 
 def compute_field_norm(
-    batch: StarBatch, batch_size: int = 4096, max_stars: int = None,
-    seed: int = 0, position: str = 'target', **pre_transform_kwargs
+    batch: StarBatch, position: str = 'target', chunk_size: int = 4096,
+    **pre_transform_kwargs
 ) -> dict:
     """Measure the loc/scale normalization of each StarBatch field.
 
@@ -94,12 +109,9 @@ def compute_field_norm(
     Args:
         batch: Raw StarBatch with `pos`, `vel` and `theta` set. theta
             and cond may be given per galaxy.
-        batch_size: Stars per streaming chunk.
-        max_stars: Measure the pos/vel/vel_error stats on at most this
-            many randomly drawn stars. theta and cond stay exact.
-        seed: Seed of that subsample.
         position: NLE position input. For 'radius' and 'radius_angle'
             the pos stats are those of the radius features.
+        chunk_size: Stars per call of the pipeline.
         **pre_transform_kwargs: kwargs of `build_transformation`.
 
     Returns:
@@ -110,21 +122,8 @@ def compute_field_norm(
     pipeline = build_transformation(**pre_transform_kwargs)
     features = radius_features(position)
 
-    # running per-component min/max over the transformed chunks
-    pos_source, vel_source = batch.pos, batch.vel
-    jscale_source = batch.log_jscale       # per star, like pos/vel
-    n = pos_source.shape[0]
-    if max_stars is not None and n > max_stars:
-        # with replacement: O(max_stars) memory, unlike a randperm of n
-        generator = torch.Generator().manual_seed(seed)
-        rows = torch.randint(n, (max_stars,), generator=generator)
-        rows = rows.sort().values          # sorted: one ordered gather
-        pos_source, vel_source = pos_source[rows], vel_source[rows]
-        if jscale_source is not None:
-            jscale_source = jscale_source[rows.to(jscale_source.device)]
-        n = max_stars
-        print(f'Field normalization on {max_stars:,} of '
-              f'{batch.pos.shape[0]:,} stars')
+    # the per-star fields; theta and cond may be per galaxy
+    stars = StarBatch(pos=batch.pos, vel=batch.vel, log_jscale=batch.log_jscale)
 
     lo, hi = {}, {}
 
@@ -133,13 +132,8 @@ def compute_field_norm(
         lo[name] = v_min if name not in lo else torch.minimum(lo[name], v_min)
         hi[name] = v_max if name not in hi else torch.maximum(hi[name], v_max)
 
-    for start in range(0, n, batch_size):
-        stop = start + batch_size
-        chunk = StarBatch(
-            pos=pos_source[start:stop], vel=vel_source[start:stop],
-            log_jscale=(None if jscale_source is None
-                        else jscale_source[start:stop]))
-        out = pipeline(chunk)
+    # running per-component min/max over the transformed chunks
+    for out in apply_in_chunks(pipeline, stars, chunk_size):
         if features is not None:
             out = features(out)
         _update('pos', out.pos)

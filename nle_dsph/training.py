@@ -309,16 +309,16 @@ def prepare_data(config: ml_collections.ConfigDict, norm_dict=None):
     return prepare_dataloaders(
         data,
         train_frac=config.train_frac,
+        max_val_galaxies=config.get('max_val_galaxies', None),
+        pre_transform_kwargs=config.pre_transforms.to_dict(),
+        position=config.model.position,
+        norm_dict=norm_dict,
+        norm_max_stars=config.get('norm_max_stars', None),
         train_batch_size=config.train_batch_size,
         eval_batch_size=config.eval_batch_size,
-        norm_dict=norm_dict,
-        seed=config.seed_data,
-        pre_transform_kwargs=config.pre_transforms.to_dict(),
-        max_val_galaxies=config.get('max_val_galaxies', None),
-        norm_max_stars=config.get('norm_max_stars', None),
         deterministic_val=config.get('deterministic_val', True),
+        seed=config.seed_data,
         device=device,
-        position=config.model.position,
     )
 
 

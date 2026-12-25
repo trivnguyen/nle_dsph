@@ -7,9 +7,10 @@ import h5py
 import numpy as np
 import torch
 
+from nle_dsph.data import StarBatch
 from nle_dsph.data.loaders import prepare_dataloaders
 from nle_dsph.data.readers import read_dataset_arrays, read_dataset_tensors
-from run_tests import close
+from run_tests import close, raises
 from scripts.add_sigma3d_column import log_sigma_3d
 
 LABELS = ('dm_alpha', 'dm_gamma')
@@ -23,10 +24,13 @@ PRE_TRANSFORMS = {
 }
 
 
-def write_shards(directory, n_shards=2, n_gals=20, seed=0):
+def write_shards(directory, n_shards=2, n_gals=20, seed=0, with_jscale=True):
     """Write shards `directory/data.{i}.h5` in the simulator's layout."""
     rng = np.random.default_rng(seed)
-    graph_keys = ['num_stars'] + list(LABELS + COND_LABELS) + ['stellar_log_jscale']
+    gal_columns = LABELS + COND_LABELS
+    if with_jscale:
+        gal_columns = gal_columns + ('stellar_log_jscale',)
+    graph_keys = ['num_stars'] + list(gal_columns)
     for i in range(n_shards):
         num_stars = rng.integers(5, 20, size=n_gals)
         n_rows = int(num_stars.sum())
@@ -36,7 +40,7 @@ def write_shards(directory, n_shards=2, n_gals=20, seed=0):
             f['pos'] = rng.normal(size=(n_rows, 3))
             f['vel'] = rng.normal(scale=10.0, size=(n_rows, 3))
             f['num_stars'] = num_stars
-            for key in LABELS + COND_LABELS + ('stellar_log_jscale',):
+            for key in gal_columns:
                 f[key] = rng.normal(size=n_gals)
 
 
@@ -48,13 +52,13 @@ def read_fake_dataset_tensors():
         return read_dataset_tensors(root, 'fake', 2, LABELS, COND_LABELS)
 
 
-def split_gals(data, seed):
-    """Galaxy ids of the train and val stars of `prepare_dataloaders`."""
+def split_star_gal_idx(data, seed):
+    """Galaxy index of each train and val star of `prepare_dataloaders`."""
     train_loader, val_loader, _ = prepare_dataloaders(
         data, norm_dict={}, seed=seed, deterministic_val=False, device='cpu')
-    train_gals = train_loader.gal_id[train_loader.index].numpy()
-    val_gals = val_loader.gal_id[val_loader.index].numpy()
-    return train_gals, val_gals
+    train_star_gal_idx = train_loader.star_gal_idx[train_loader.star_idx].numpy()
+    val_star_gal_idx = val_loader.star_gal_idx[val_loader.star_idx].numpy()
+    return train_star_gal_idx, val_star_gal_idx
 
 
 def test_both_readers_give_the_same_stars():
@@ -76,6 +80,30 @@ def test_both_readers_give_the_same_stars():
     assert np.array_equal(gal_features['stellar_log_jscale'], data['log_jscale'][:, 0].numpy())
 
 
+def test_log_jscale_is_optional_without_rotation():
+    """A dataset without stellar_log_jscale trains unless rotation is on."""
+    with tempfile.TemporaryDirectory() as root:
+        (Path(root) / 'fake').mkdir()
+        write_shards(Path(root) / 'fake', with_jscale=False)
+        data = read_dataset_tensors(root, 'fake', 2, LABELS, COND_LABELS)
+
+    assert data['log_jscale'] is None
+    prepare_dataloaders(data, norm_dict={}, device='cpu', deterministic_val=False)
+    rotation = {'apply_rotation': True, 'rotation_args': {},
+                'apply_projection': True, 'projection_args': {'axis': 2}}
+    assert raises(ValueError, 'stellar_log_jscale', prepare_dataloaders, data,
+                  norm_dict={}, device='cpu', pre_transform_kwargs=rotation)
+
+
+def test_cat_undoes_slicing():
+    """StarBatch.cat of consecutive slices gives back the batch."""
+    batch = StarBatch(pos=torch.randn(10, 3), vel=torch.randn(10, 3), theta=torch.randn(10, 2))
+    joined = StarBatch.cat([batch[:4], batch[4:7], batch[7:]])
+    assert torch.equal(joined.pos, batch.pos)
+    assert torch.equal(joined.theta, batch.theta)
+    assert joined.cond is None
+
+
 def test_log_sigma_3d_matches_numpy():
     """log_sigma_3d is the per-galaxy root-sum-square of np.var."""
     rng = np.random.default_rng(0)
@@ -92,24 +120,24 @@ def test_log_sigma_3d_matches_numpy():
 
 def test_split_never_puts_one_galaxy_in_both_sets():
     """No galaxy has stars in both the train and val sets."""
-    train_gals, val_gals = split_gals(read_fake_dataset_tensors(), seed=0)
-    assert set(train_gals) & set(val_gals) == set()
+    train_star_gal_idx, val_star_gal_idx = split_star_gal_idx(read_fake_dataset_tensors(), seed=0)
+    assert set(train_star_gal_idx) & set(val_star_gal_idx) == set()
 
 
 def test_split_is_a_partition_of_every_star():
     """Every star is in exactly one of the train and val sets."""
     data = read_fake_dataset_tensors()
-    train_gals, val_gals = split_gals(data, seed=0)
-    assert len(train_gals) + len(val_gals) == data['num_stars'].sum()
-    assert len(set(train_gals)) == int(0.8 * len(data['num_stars']))
+    train_star_gal_idx, val_star_gal_idx = split_star_gal_idx(data, seed=0)
+    assert len(train_star_gal_idx) + len(val_star_gal_idx) == data['num_stars'].sum()
+    assert len(set(train_star_gal_idx)) == int(0.8 * len(data['num_stars']))
 
 
 def test_split_is_reproducible_for_a_given_seed():
     """The split is fixed by the seed and changes with it."""
     data = read_fake_dataset_tensors()
-    first, _ = split_gals(data, seed=7)
-    again, _ = split_gals(data, seed=7)
-    other, _ = split_gals(data, seed=8)
+    first, _ = split_star_gal_idx(data, seed=7)
+    again, _ = split_star_gal_idx(data, seed=7)
+    other, _ = split_star_gal_idx(data, seed=8)
     assert np.array_equal(first, again)
     assert not np.array_equal(first, other)
 

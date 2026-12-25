@@ -29,8 +29,7 @@ def get_config(arm='v3d'):
     config.tags = ['nle', 'mixtest', arm]
     components = (1, 2) if arm == 'pm' else (0, 1, 2)
     config.pre_transforms.projection_args = {'components': components}
-    # One noise sampler per velocity column. The base field is a dict,
-    # so it is deleted before a list is assigned.
+    # One noise sampler per velocity column (ConfigDict fixes field types, hence the del).
     del config.pre_transforms.uncertainty_args
     config.pre_transforms.uncertainty_args = [
         dict(_ERR, vel_idx=i) for i in range(len(components))]

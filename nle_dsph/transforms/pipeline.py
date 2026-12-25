@@ -3,10 +3,10 @@
 import torch
 
 from ..data.batch import StarBatch
+from .features import radius_features
 from .projection import RandomProjection
 from .rotation import AddRotation
 from .uncertainty import UncertaintySampler
-from .features import radius_features
 
 
 class Compose:
@@ -48,8 +48,7 @@ def build_transformation(
     apply_rotation: bool = False,
     rotation_args: dict = None,
 ) -> Compose:
-    """
-    Build the observation pipeline: rotation, projection, uncertainty.
+    """Build the observation pipeline: rotation, projection, uncertainty.
 
     Args:
         apply_projection: Add `RandomProjection`.
@@ -73,10 +72,8 @@ def build_transformation(
     if apply_rotation:
         projection_axis = (projection_args or {}).get('axis', None)
         if not apply_projection or projection_axis != 2:
-            raise ValueError(
-                'apply_rotation sets the viewing angle itself; use '
-                "apply_projection=True with projection_args['axis'] = 2. "
-                'A random projection would discard the inclination.')
+            raise ValueError("apply_rotation sets the inclination itself; use "
+                             "apply_projection=True with projection_args['axis'] = 2")
         transforms.append(AddRotation(**(rotation_args or {})))
 
     if apply_projection:
@@ -84,9 +81,7 @@ def build_transformation(
 
     if apply_uncertainty:
         if uncertainty_args is None:
-            raise ValueError(
-                '`uncertainty_args` must be provided when '
-                '`apply_uncertainty` is True.')
+            raise ValueError('apply_uncertainty needs uncertainty_args')
         if not isinstance(uncertainty_args, (list, tuple)):
             uncertainty_args = [uncertainty_args]
         for args in uncertainty_args:
@@ -128,26 +123,32 @@ def compute_field_norm(
     lo, hi = {}, {}
 
     def _update(name, value):
-        v_min, v_max = value.min(dim=0)[0], value.max(dim=0)[0]
-        lo[name] = v_min if name not in lo else torch.minimum(lo[name], v_min)
-        hi[name] = v_max if name not in hi else torch.maximum(hi[name], v_max)
+        """Update the running per-component min and max of `name`."""
+        v_min = value.min(dim=0)[0]
+        v_max = value.max(dim=0)[0]
+        if name in lo:
+            lo[name] = torch.minimum(lo[name], v_min)
+            hi[name] = torch.maximum(hi[name], v_max)
+        else:
+            lo[name] = v_min
+            hi[name] = v_max
 
-    # running per-component min/max over the transformed chunks
+    # pos, vel and vel_error after the pipeline, chunk by chunk
     for out in apply_in_chunks(pipeline, stars, chunk_size):
         if features is not None:
             out = features(out)
         _update('pos', out.pos)
         _update('vel', out.vel)
-        _update('vel_error',
-                torch.zeros_like(out.vel) if out.vel_error is None
-                else out.vel_error)
+        if out.vel_error is None:
+            _update('vel_error', torch.zeros_like(out.vel))
+        else:
+            _update('vel_error', out.vel_error)
 
-    _floor = lambda scale: scale.clamp_min(1e-6)  # avoid divide-by-zero
-
-    for name in ('theta', 'cond'):
-        field = getattr(batch, name, None)
-        if field is not None:
-            _update(name, field)
+    # theta and cond on the input
+    if batch.theta is not None:
+        _update('theta', batch.theta)
+    if batch.cond is not None:
+        _update('cond', batch.cond)
 
     # labels appended by a transform: use their prior range
     for transform in pipeline.transforms:
@@ -166,6 +167,6 @@ def compute_field_norm(
             continue
         f_min, f_max = lo[name], hi[name]
         norm[f'{name}_loc'] = ((f_max + f_min) / 2).tolist()
-        norm[f'{name}_scale'] = _floor((f_max - f_min) / 2).tolist()
+        norm[f'{name}_scale'] = ((f_max - f_min) / 2).clamp_min(1e-6).tolist()
 
     return norm

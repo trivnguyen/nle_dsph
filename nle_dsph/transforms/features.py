@@ -58,9 +58,6 @@ def radius_features(position: str):
 class Standardize(nn.Module):
     """(value - loc) / scale for each field, from a norm_dict.
 
-    loc and scale are buffers, so they move with the module and are
-    saved with it.
-
     Args:
         norm_dict: `<field>_loc` and `<field>_scale` for each field.
         fields: Names of the fields to standardize.

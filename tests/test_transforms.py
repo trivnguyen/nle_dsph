@@ -105,7 +105,6 @@ def test_pipeline_sets_vel_error_and_perturbs_only_that_component():
 
     assert noised.vel_error is not None
     assert (noised.vel_error[:, 0] > 0).all()
-    # Columns 1 and 2 have no sampler of their own, so they are untouched.
     assert torch.allclose(noised.vel[:, 1:], projected.vel[:, 1:], atol=1e-4)
     assert not torch.allclose(noised.vel[:, 0], projected.vel[:, 0])
 

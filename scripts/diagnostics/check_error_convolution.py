@@ -79,7 +79,7 @@ def main():
     ap.add_argument('--clean', required=True)
     ap.add_argument('--noisy', required=True)
     ap.add_argument('--noisy2', default=None,
-                    help='second noisy model (e.g. the 5-shard T2 run)')
+                    help='run directory of a second noisy model')
     ap.add_argument('--shard', type=int, default=40)
     ap.add_argument('--n-gal', type=int, default=3000)
     ap.add_argument('--sigmas', type=float, nargs='+',

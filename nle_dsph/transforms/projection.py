@@ -5,24 +5,6 @@ import torch
 from ..data.batch import StarBatch
 
 
-def random_rotation_matrix() -> torch.Tensor:
-    """Draw a uniformly random rotation from a random unit quaternion.
-
-    Returns:
-        (3, 3) rotation matrix.
-    """
-    q = torch.randn(4)
-    q /= torch.norm(q)
-
-    q0, q1, q2, q3 = q.unbind()
-    R = torch.tensor([
-        [1 - 2*q2**2 - 2*q3**2, 2*q1*q2 - 2*q3*q0, 2*q1*q3 + 2*q2*q0],
-        [2*q1*q2 + 2*q3*q0, 1 - 2*q1**2 - 2*q3**2, 2*q2*q3 - 2*q1*q0],
-        [2*q1*q3 - 2*q2*q0, 2*q2*q3 + 2*q1*q0, 1 - 2*q1**2 - 2*q2**2]
-    ])
-    return R
-
-
 class RandomProjection:
     """Project stars onto the sky along a line-of-sight axis.
 
@@ -52,7 +34,7 @@ class RandomProjection:
         batch = batch.clone()
 
         if self.axis is None:
-            R = random_rotation_matrix().to(batch.pos.device)
+            R = _random_rotation_matrix().to(batch.pos.device)
             pos = torch.matmul(batch.pos, R)
             vel = torch.matmul(batch.vel, R)
             axis = 2
@@ -78,3 +60,21 @@ class RandomProjection:
         batch.pos = pos_proj
         batch.vel = vel_proj
         return batch
+
+
+def _random_rotation_matrix() -> torch.Tensor:
+    """Draw a uniformly random rotation from a random unit quaternion.
+
+    Returns:
+        (3, 3) rotation matrix.
+    """
+    q = torch.randn(4)
+    q /= torch.norm(q)
+
+    q0, q1, q2, q3 = q.unbind()
+    R = torch.tensor([
+        [1 - 2*q2**2 - 2*q3**2, 2*q1*q2 - 2*q3*q0, 2*q1*q3 + 2*q2*q0],
+        [2*q1*q2 + 2*q3*q0, 1 - 2*q1**2 - 2*q3**2, 2*q2*q3 - 2*q1*q0],
+        [2*q1*q3 - 2*q2*q0, 2*q2*q3 + 2*q1*q0, 1 - 2*q1**2 - 2*q2**2]
+    ])
+    return R

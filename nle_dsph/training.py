@@ -92,9 +92,6 @@ def resume_checkpoint(
 ) -> tuple[str | None, dict | None]:
     """The checkpoint to resume from and its normalization, if any.
 
-    Resumed weights were fitted to the checkpoint's norm_dict, so the
-    run reuses it instead of measuring a new one.
-
     Args:
         config: Training config, with an optional `checkpoint`, absolute
             or relative to `project_dir/checkpoints`.
@@ -102,7 +99,7 @@ def resume_checkpoint(
 
     Returns:
         checkpoint_path: Path of the checkpoint, or None.
-        norm_dict: Its normalization, or None.
+        norm_dict: Its normalization, reused for the run, or None.
     """
     if not config.get('checkpoint'):
         return None, None
@@ -158,9 +155,6 @@ def prepare_data(config: ml_collections.ConfigDict, norm_dict=None):
 
 def split_seed(seed: int) -> tuple[int, int]:
     """Independent seeds for the weight initialization and the training loop.
-
-    Both come from one `numpy.random.SeedSequence`, so the training loop
-    does not replay the random stream of the initialization.
 
     Args:
         seed: Training seed, `config.seed_training`.

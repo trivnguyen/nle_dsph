@@ -110,7 +110,8 @@ def test_radius_model_accepts_positions_when_no_radius_was_measured():
         pass                             # past the guard, stub has no net
 
 
-def test_position_model_still_refuses_a_radius_only_observation():
+def test_position_model_refuses_a_radius_only_observation():
+    """A position model rejects an observation with radii only."""
     obs = Observation(R_proj_kpc=RADII, **BASE)
     assert raises(ValueError, 'needs sky positions', galaxy_log_prob,
                   _FakeModel(position='xy'), obs,

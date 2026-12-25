@@ -1,81 +1,8 @@
-"""Model construction helpers: activation, MLP, optimizer, scheduler."""
+"""Optimizer and learning-rate scheduler of the NLE training."""
 
 import math
 
 import torch
-import torch.nn as nn
-
-
-def get_activation(name: str) -> type:
-    """Activation class by name.
-
-    Args:
-        name: Activation name, e.g. 'relu' or 'leaky_relu'.
-
-    Returns:
-        The activation class, e.g. `nn.ReLU`.
-
-    Raises:
-        ValueError: If `name` is unknown.
-    """
-    key = name.lower().replace('-', '').replace('_', '')
-    mapping = {
-        'identity': nn.Identity,
-        'relu': nn.ReLU,
-        'tanh': nn.Tanh,
-        'sigmoid': nn.Sigmoid,
-        'gelu': nn.GELU,
-        'silu': nn.SiLU,
-        'leakyrelu': nn.LeakyReLU,
-        'elu': nn.ELU,
-        'prelu': nn.PReLU,
-        'selu': nn.SELU,
-    }
-    if key not in mapping:
-        raise ValueError(f'Unknown activation function: {name}')
-    return mapping[key]
-
-
-class MLP(nn.Module):
-    """MLP with optional batch normalization and dropout.
-
-    Args:
-        input_size: Number of input features.
-        output_size: Number of output features.
-        hidden_sizes: Sizes of the hidden layers.
-        activation: Activation class, e.g. `nn.ReLU`, instantiated for
-            each layer.
-        batch_norm: Whether to use batch normalization.
-        dropout: Dropout probability.
-    """
-
-    def __init__(
-        self,
-        input_size,
-        output_size,
-        hidden_sizes=(512,),
-        activation=nn.ReLU,
-        batch_norm=False,
-        dropout=0.0,
-    ):
-        super().__init__()
-        self.input_size = input_size
-        self.output_size = output_size
-        self.hidden_sizes = hidden_sizes
-
-        layer_sizes = [input_size] + list(hidden_sizes) + [output_size]
-        layers = []
-        for i in range(len(layer_sizes) - 1):
-            layers.append(nn.Linear(layer_sizes[i], layer_sizes[i + 1]))
-            layers.append(activation())
-            if batch_norm:
-                layers.append(nn.BatchNorm1d(layer_sizes[i + 1]))
-            if dropout > 0:
-                layers.append(nn.Dropout(dropout))
-        self.layers = nn.Sequential(*layers)
-
-    def forward(self, x):
-        return self.layers(x)
 
 
 class WarmUpCosineAnnealingLR(torch.optim.lr_scheduler.LambdaLR):
